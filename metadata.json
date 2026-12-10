@@ -1,0 +1,6 @@
+{
+  "name": "Kaveri Kitchen — QR Smart Restaurant",
+  "description": "End-to-end QR table ordering, live kitchen Kanban tracking, cashier thermal/A4 billing, Cash & UPI payments, and sales analytics for modern dining rooms.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
