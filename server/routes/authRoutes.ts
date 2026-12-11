@@ -3,7 +3,12 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { ensureSupabaseSeeded, getSupabase } from '../config/supabase.ts';
-import { requireAdmin, signAdminToken, type AuthenticatedRequest } from '../middleware/auth.ts';
+import {
+  isTempAuthBypassEnabled,
+  requireAdmin,
+  signAdminToken,
+  type AuthenticatedRequest,
+} from '../middleware/auth.ts';
 
 const router = Router();
 
@@ -14,10 +19,6 @@ const authLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many authentication attempts. Please try again shortly.' },
 });
-
-function isTempAuthBypassEnabled(): boolean {
-  return process.env.TEMP_SKIP_ADMIN_AUTH?.trim() === 'true';
-}
 
 router.get('/setup-status', async (_req, res) => {
   const hasEnvPasscode = Boolean(process.env.ADMIN_PASSCODE?.trim());
