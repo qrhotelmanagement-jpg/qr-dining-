@@ -40,7 +40,7 @@ const NAV_ITEMS = [
 ];
 
 export default function AdminLayout() {
-  const { admin, authLoading, socket, socketConnected, logout } = useAuth();
+  const { admin, authLoading, socket, socketConnected, realtimeSupported, logout } = useAuth();
   const { showToast } = useToast();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -52,6 +52,18 @@ export default function AdminLayout() {
       .then((d) => setNewOrdersCount(d.metrics.newOrders))
       .catch(() => {});
   }, [admin, location.pathname]);
+
+  useEffect(() => {
+    if (!admin || socketConnected) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        apiFetch<{ metrics: DashboardMetrics }>('/api/admin/dashboard')
+          .then((d) => setNewOrdersCount(d.metrics.newOrders))
+          .catch(() => {});
+      }
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [admin, socketConnected]);
 
   useEffect(() => {
     if (!socket) return;
@@ -193,10 +205,12 @@ export default function AdminLayout() {
           <div className="flex items-center gap-4 shrink-0">
             <span className="inline-flex items-center gap-1.5 text-xs text-slate-600">
               <span
-                className={`w-2 h-2 rounded-full ${socketConnected ? 'bg-emerald-600' : 'bg-amber-500'}`}
+                className={`w-2 h-2 rounded-full ${
+                  socketConnected ? 'bg-emerald-600' : realtimeSupported ? 'bg-amber-500' : 'bg-emerald-600'
+                }`}
                 aria-hidden="true"
               />
-              {socketConnected ? 'Live Sync' : 'Reconnecting'}
+              {socketConnected ? 'Live Sync' : realtimeSupported ? 'Reconnecting' : 'Auto-Sync'}
             </span>
             <Link
               to="/admin/customer"

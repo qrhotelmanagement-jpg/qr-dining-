@@ -6,7 +6,7 @@ import type { DashboardMetrics, OrderRecord } from '../../types';
 import { apiFetch, formatDateTime, formatINR, statusBadgeLabel } from '../../utils/api';
 
 export default function DashboardPage() {
-  const { socket } = useAuth();
+  const { socket, socketConnected } = useAuth();
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [recentOrders, setRecentOrders] = useState<OrderRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -28,6 +28,16 @@ export default function DashboardPage() {
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
+
+  useEffect(() => {
+    if (socketConnected) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadDashboard();
+      }
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [socketConnected, loadDashboard]);
 
   useEffect(() => {
     if (!socket) return;

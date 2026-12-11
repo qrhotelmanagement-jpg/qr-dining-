@@ -14,6 +14,8 @@ interface AuthContextValue {
   token: string | null;
   socket: Socket | null;
   socketConnected: boolean;
+  realtimeSupported: boolean;
+  dbSetupRequired: boolean;
   authLoading: boolean;
   tempAuthBypass: boolean;
   login: (email: string, password: string) => Promise<void>;
@@ -30,23 +32,37 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function isServerlessVercelHost(): boolean {
+  return typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [admin, setAdmin] = useState<AdminUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [socket, setSocket] = useState<Socket | null>(null);
   const [socketConnected, setSocketConnected] = useState(false);
+  const [realtimeSupported, setRealtimeSupported] = useState(() => !isServerlessVercelHost());
+  const [dbSetupRequired, setDbSetupRequired] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
   const [tempAuthBypass, setTempAuthBypass] = useState(false);
 
   const socketRef = useRef<Socket | null>(null);
+  const realtimeRef = useRef(!isServerlessVercelHost());
 
   const connectAdminSocket = useCallback((jwtToken: string) => {
     if (socketRef.current) {
       socketRef.current.disconnect();
+      socketRef.current = null;
+    }
+    if (!realtimeRef.current) {
+      setSocket(null);
+      setSocketConnected(false);
+      return null;
     }
     const s = io({
       auth: { token: jwtToken },
       transports: ['websocket', 'polling'],
+      reconnectionAttempts: 3,
     });
     s.on('connect', () => setSocketConnected(true));
     s.on('disconnect', () => setSocketConnected(false));
@@ -82,8 +98,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           needsSetup: boolean;
           hasEnvPasscode: boolean;
           tempAuthBypass?: boolean;
+          realtime?: boolean;
+          dbSetupRequired?: boolean;
         }>('/api/auth/setup-status');
         if (!active) return;
+        const canRealtime = status.realtime !== false && !isServerlessVercelHost();
+        realtimeRef.current = canRealtime;
+        setRealtimeSupported(canRealtime);
+        setDbSetupRequired(Boolean(status.dbSetupRequired));
+        if (status.dbSetupRequired) {
+          setTempAuthBypass(false);
+          return;
+        }
         const bypass = Boolean(status.tempAuthBypass);
         setTempAuthBypass(bypass);
         if (bypass) {
@@ -196,6 +222,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         token,
         socket,
         socketConnected,
+        realtimeSupported,
+        dbSetupRequired,
         authLoading,
         tempAuthBypass,
         login,

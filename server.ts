@@ -3,12 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import express from 'express';
-import helmet from 'helmet';
 import { createServer as createViteServer } from 'vite';
-import { initDatabase, UPLOADS_DIR } from './server/config/db.ts';
-import adminRoutes from './server/routes/adminRoutes.ts';
-import authRoutes from './server/routes/authRoutes.ts';
-import publicRoutes from './server/routes/publicRoutes.ts';
+import { createApp } from './server/app.ts';
+import { ensureSupabaseSeeded } from './server/config/supabase.ts';
 import { initSockets } from './server/sockets/index.ts';
 
 dotenv.config();
@@ -16,41 +13,29 @@ const localEnvPath = path.resolve(process.cwd(), '.env');
 if (fs.existsSync(localEnvPath)) {
   const parsedLocalEnv = dotenv.parse(fs.readFileSync(localEnvPath));
   for (const [key, value] of Object.entries(parsedLocalEnv)) {
-    if (!process.env[key] || key === 'TEMP_SKIP_ADMIN_AUTH') {
+    const current = process.env[key]?.trim();
+    const isInvalidUrlOverride =
+      (key === 'SUPABASE_URL' || key === 'VITE_SUPABASE_URL') &&
+      current &&
+      !/^https?:\/\//i.test(current) &&
+      /^https?:\/\//i.test(value.trim());
+    if (!current || key === 'TEMP_SKIP_ADMIN_AUTH' || isInvalidUrlOverride) {
       process.env[key] = value;
     }
   }
 }
 
 async function startServer() {
-  initDatabase();
+  try {
+    await ensureSupabaseSeeded();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!msg.toLowerCase().includes('permission denied')) {
+      console.warn('Supabase startup seed deferred:', msg);
+    }
+  }
 
-  const app = express();
-  app.set('trust proxy', 1);
-
-  // Security headers tuned for Vite + embedded AI Studio preview iframe
-  app.use(
-    helmet({
-      contentSecurityPolicy: false,
-      crossOriginEmbedderPolicy: false,
-      frameguard: false,
-    })
-  );
-
-  app.use(express.json({ limit: '2mb' }));
-
-  // Serve uploaded dish/logo/UPI images safely
-  app.use('/uploads', express.static(UPLOADS_DIR));
-
-  // API routes
-  app.use('/api/auth', authRoutes);
-  app.use('/api/public', publicRoutes);
-  app.use('/api/admin', adminRoutes);
-
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, timestamp: new Date().toISOString() });
-  });
-
+  const app = createApp();
   const httpServer = http.createServer(app);
   initSockets(httpServer);
 

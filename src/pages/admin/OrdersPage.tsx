@@ -9,7 +9,7 @@ import { apiFetch, formatDateTime, formatINR, statusBadgeLabel } from '../../uti
 const STATUS_TABS = ['ALL', 'NEW', 'ACCEPTED', 'PREPARING', 'PARTIAL_READY', 'READY', 'COMPLETED', 'REJECTED'] as const;
 
 export default function OrdersPage() {
-  const { socket } = useAuth();
+  const { socket, socketConnected } = useAuth();
   const { showToast } = useToast();
 
   const [orders, setOrders] = useState<OrderRecord[]>([]);
@@ -25,24 +25,39 @@ export default function OrdersPage() {
   const [rejectReason, setRejectReason] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
 
-  const fetchOrders = useCallback(async () => {
-    try {
-      const params = new URLSearchParams();
-      if (statusFilter !== 'ALL') params.set('status', statusFilter);
-      if (tableFilter) params.set('tableId', tableFilter);
-      if (search.trim()) params.set('q', search.trim());
-      const data = await apiFetch<{ orders: OrderRecord[] }>(`/api/admin/orders?${params.toString()}`);
-      setOrders(data.orders);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load orders.', 'error');
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter, tableFilter, search, showToast]);
+  const fetchOrders = useCallback(
+    async (silent = false) => {
+      try {
+        const params = new URLSearchParams();
+        if (statusFilter !== 'ALL') params.set('status', statusFilter);
+        if (tableFilter) params.set('tableId', tableFilter);
+        if (search.trim()) params.set('q', search.trim());
+        const data = await apiFetch<{ orders: OrderRecord[] }>(`/api/admin/orders?${params.toString()}`);
+        setOrders(data.orders);
+      } catch (err) {
+        if (!silent) {
+          showToast(err instanceof Error ? err.message : 'Failed to load orders.', 'error');
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [statusFilter, tableFilter, search, showToast]
+  );
 
   useEffect(() => {
     fetchOrders();
   }, [fetchOrders]);
+
+  useEffect(() => {
+    if (socketConnected) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchOrders(true);
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [socketConnected, fetchOrders]);
 
   useEffect(() => {
     apiFetch<{ tables: TableInfo[] }>('/api/admin/tables')
@@ -52,7 +67,7 @@ export default function OrdersPage() {
 
   useEffect(() => {
     if (!socket) return;
-    const sync = () => fetchOrders();
+    const sync = () => fetchOrders(true);
     socket.on('order:new', sync);
     socket.on('order:updated', sync);
     socket.on('payment:updated', sync);

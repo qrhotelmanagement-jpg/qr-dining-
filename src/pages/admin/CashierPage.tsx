@@ -7,7 +7,7 @@ import type { InvoiceRecord, OrderRecord, RestaurantSettings } from '../../types
 import { apiFetch, downloadInvoicePdf, formatDateTime, formatINR, statusBadgeLabel } from '../../utils/api';
 
 export default function CashierPage() {
-  const { socket } = useAuth();
+  const { socket, socketConnected } = useAuth();
   const { showToast } = useToast();
 
   const [orders, setOrders] = useState<OrderRecord[]>([]);
@@ -24,34 +24,49 @@ export default function CashierPage() {
   const [upiQrImg, setUpiQrImg] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const loadData = useCallback(async () => {
-    try {
-      const [ordRes, setRes] = await Promise.all([
-        apiFetch<{ orders: OrderRecord[] }>('/api/admin/orders'),
-        apiFetch<{ settings: RestaurantSettings }>('/api/admin/settings'),
-      ]);
-      const valid = ordRes.orders.filter(
-        (o) => o.overall_status !== 'NEW' && o.overall_status !== 'REJECTED'
-      );
-      setOrders(valid);
-      setSettings(setRes.settings);
+  const loadData = useCallback(
+    async (silent = false) => {
+      try {
+        const [ordRes, setRes] = await Promise.all([
+          apiFetch<{ orders: OrderRecord[] }>('/api/admin/orders'),
+          apiFetch<{ settings: RestaurantSettings }>('/api/admin/settings'),
+        ]);
+        const valid = ordRes.orders.filter(
+          (o) => o.overall_status !== 'NEW' && o.overall_status !== 'REJECTED'
+        );
+        setOrders(valid);
+        setSettings(setRes.settings);
 
-      setSelectedOrder((prev) => {
-        if (!prev) return valid.find((o) => o.payment_status === 'Pending') || valid[0] || null;
-        return valid.find((o) => o.id === prev.id) || valid[0] || null;
-      });
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load billing data.', 'error');
-    }
-  }, [showToast]);
+        setSelectedOrder((prev) => {
+          if (!prev) return valid.find((o) => o.payment_status === 'Pending') || valid[0] || null;
+          return valid.find((o) => o.id === prev.id) || valid[0] || null;
+        });
+      } catch (err) {
+        if (!silent) {
+          showToast(err instanceof Error ? err.message : 'Failed to load billing data.', 'error');
+        }
+      }
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
   useEffect(() => {
+    if (socketConnected) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadData(true);
+      }
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [socketConnected, loadData]);
+
+  useEffect(() => {
     if (!socket) return;
-    const sync = () => loadData();
+    const sync = () => loadData(true);
     socket.on('order:updated', sync);
     socket.on('payment:updated', sync);
     return () => {

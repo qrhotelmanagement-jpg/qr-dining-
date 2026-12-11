@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { db, runInTransaction } from '../config/db.ts';
+import { getSupabase } from '../config/supabase.ts';
 
 export type DishStatus = 'Pending' | 'Preparing' | 'Ready' | 'Served';
 export type OverallOrderStatus =
@@ -59,20 +59,18 @@ export function roundMoney(val: number): number {
   return Math.round(val * 100) / 100;
 }
 
-export function deriveOverallStatus(items: { dish_status: string }[], currentStatus: string): OverallOrderStatus {
+export function deriveOverallStatus(
+  items: { dish_status: string }[],
+  currentStatus: string
+): OverallOrderStatus {
   if (currentStatus === 'REJECTED') return 'REJECTED';
   if (currentStatus === 'NEW') return 'NEW';
   if (items.length === 0) return 'ACCEPTED';
 
   const statuses = items.map((i) => i.dish_status);
-  const allPending = statuses.every((s) => s === 'Pending');
-  if (allPending) return 'ACCEPTED';
-
-  const allServed = statuses.every((s) => s === 'Served');
-  if (allServed) return 'COMPLETED';
-
-  const allReadyOrServed = statuses.every((s) => s === 'Ready' || s === 'Served');
-  if (allReadyOrServed) return 'READY';
+  if (statuses.every((s) => s === 'Pending')) return 'ACCEPTED';
+  if (statuses.every((s) => s === 'Served')) return 'COMPLETED';
+  if (statuses.every((s) => s === 'Ready' || s === 'Served')) return 'READY';
 
   const anyPreparing = statuses.some((s) => s === 'Preparing');
   const anyReadyOrServed = statuses.some((s) => s === 'Ready' || s === 'Served');
@@ -81,28 +79,20 @@ export function deriveOverallStatus(items: { dish_status: string }[], currentSta
   if (anyReadyOrServed && (anyPreparing || anyPending)) {
     return 'PARTIAL_READY';
   }
-  if (anyPreparing) {
-    return 'PREPARING';
-  }
   return 'PREPARING';
 }
 
-export function computeTableStatus(tableId: number): 'Available' | 'Occupied' | 'Billing Pending' {
-  const activeOrders = db
-    .prepare(
-      `SELECT id, overall_status, payment_status
-       FROM orders
-       WHERE table_id = ? AND overall_status != 'REJECTED'`
-    )
-    .all(tableId) as { id: number; overall_status: string; payment_status: string }[];
-
+export function computeTableStatusFromData(
+  tableOrders: { id: number; overall_status: string; payment_status: string }[],
+  invoicedOrderIds: Set<number>
+): 'Available' | 'Occupied' | 'Billing Pending' {
+  const activeOrders = tableOrders.filter((o) => o.overall_status !== 'REJECTED');
   if (activeOrders.length === 0) return 'Available';
 
   const unpaidReadyOrBilled = activeOrders.some((o) => {
     if (o.payment_status === 'Paid' || o.payment_status === 'Refunded') return false;
     if (o.overall_status === 'READY') return true;
-    const inv = db.prepare('SELECT id FROM invoices WHERE order_id = ?').get(o.id);
-    return Boolean(inv);
+    return invoicedOrderIds.has(Number(o.id));
   });
 
   if (unpaidReadyOrBilled) return 'Billing Pending';
@@ -113,6 +103,29 @@ export function computeTableStatus(tableId: number): 'Available' | 'Occupied' | 
   return hasOpenOrder ? 'Occupied' : 'Available';
 }
 
+export async function computeTableStatus(
+  tableId: number
+): Promise<'Available' | 'Occupied' | 'Billing Pending'> {
+  const sb = getSupabase();
+  const { data: orders } = await sb
+    .from('orders')
+    .select('id, overall_status, payment_status')
+    .eq('table_id', tableId)
+    .neq('overall_status', 'REJECTED');
+
+  const activeOrders = (orders || []) as { id: number; overall_status: string; payment_status: string }[];
+  if (activeOrders.length === 0) return 'Available';
+
+  const orderIds = activeOrders.map((o) => Number(o.id));
+  const { data: invoices } = await sb
+    .from('invoices')
+    .select('order_id')
+    .in('order_id', orderIds);
+
+  const invoicedSet = new Set((invoices || []).map((i) => Number(i.order_id)));
+  return computeTableStatusFromData(activeOrders, invoicedSet);
+}
+
 export function formatTableUniqueId(tableId: number, tableCode?: string | null): string {
   if (tableCode && tableCode.trim()) {
     return tableCode.trim().toUpperCase();
@@ -120,12 +133,13 @@ export function formatTableUniqueId(tableId: number, tableCode?: string | null):
   return `TBL${String(tableId).padStart(3, '0')}`;
 }
 
-export function generateNextTableCode(name?: string): string {
-  const existingRows = db
-    .prepare('SELECT id, table_code FROM tables')
-    .all() as { id: number; table_code: string | null }[];
+export async function generateNextTableCode(name?: string): Promise<string> {
+  const sb = getSupabase();
+  const { data: existingRows } = await sb.from('tables').select('id, table_code');
+  const rows = (existingRows || []) as { id: number; table_code: string | null }[];
+
   const usedCodes = new Set(
-    existingRows.map((r) => (r.table_code || '').trim().toUpperCase()).filter(Boolean)
+    rows.map((r) => (r.table_code || '').trim().toUpperCase()).filter(Boolean)
   );
 
   if (name) {
@@ -141,7 +155,7 @@ export function generateNextTableCode(name?: string): string {
     }
   }
 
-  let maxNum = existingRows.reduce((max, r) => Math.max(max, r.id), 0);
+  let maxNum = rows.reduce((max, r) => Math.max(max, Number(r.id)), 0);
   for (const code of usedCodes) {
     const m = code.match(/^TBL(\d+)$/);
     if (m) {
@@ -158,17 +172,39 @@ export function generateNextTableCode(name?: string): string {
   return candidate;
 }
 
-export function findTableByIdentifier(identifier: string) {
+export async function findTableByIdentifier(identifier: string) {
   const clean = identifier.trim();
   if (!clean) return undefined;
-  return db
-    .prepare(
-      `SELECT id, name, capacity, table_code, qr_token, is_active, is_archived
-       FROM tables
-       WHERE UPPER(COALESCE(table_code, '')) = UPPER(?) OR qr_token = ?
-       LIMIT 1`
-    )
-    .get(clean, clean) as
+  const sb = getSupabase();
+
+  const upperCode = clean.toUpperCase();
+  const { data: byCode } = await sb
+    .from('tables')
+    .select('id, name, capacity, table_code, qr_token, is_active, is_archived')
+    .ilike('table_code', upperCode)
+    .limit(1)
+    .maybeSingle();
+
+  if (byCode) {
+    return byCode as {
+      id: number;
+      name: string;
+      capacity: number;
+      table_code: string | null;
+      qr_token: string;
+      is_active: number;
+      is_archived: number;
+    };
+  }
+
+  const { data: byToken } = await sb
+    .from('tables')
+    .select('id, name, capacity, table_code, qr_token, is_active, is_archived')
+    .eq('qr_token', clean)
+    .limit(1)
+    .maybeSingle();
+
+  return (byToken || undefined) as
     | {
         id: number;
         name: string;
@@ -181,53 +217,6 @@ export function findTableByIdentifier(identifier: string) {
     | undefined;
 }
 
-export function hydrateOrder(orderId: number) {
-  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId) as OrderRow | undefined;
-  if (!order) return null;
-
-  const tableRow = db
-    .prepare('SELECT table_code, qr_token FROM tables WHERE id = ?')
-    .get(order.table_id) as { table_code: string | null; qr_token: string } | undefined;
-
-  const resolvedTableCode = formatTableUniqueId(
-    order.table_id,
-    order.table_code_snapshot || tableRow?.table_code
-  );
-
-  const items = db
-    .prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id ASC')
-    .all(orderId) as unknown as OrderItemRow[];
-
-  const invoice = db
-    .prepare('SELECT * FROM invoices WHERE order_id = ?')
-    .get(orderId) as Record<string, unknown> | undefined;
-
-  const payments = db
-    .prepare('SELECT * FROM payments WHERE order_id = ? ORDER BY id DESC')
-    .all(orderId) as Record<string, unknown>[];
-
-  return {
-    ...order,
-    table_code_snapshot: resolvedTableCode,
-    table_unique_id: resolvedTableCode,
-    items: items.map((item) => ({
-      ...item,
-      status_history: safeParseJson(item.status_history_json, []),
-    })),
-    invoice: invoice || null,
-    payments,
-    serverNow: new Date().toISOString(),
-  };
-}
-
-export function hydrateOrderByTrackingToken(trackingToken: string) {
-  const order = db
-    .prepare('SELECT id FROM orders WHERE tracking_token = ?')
-    .get(trackingToken) as { id: number } | undefined;
-  if (!order) return null;
-  return hydrateOrder(order.id);
-}
-
 function safeParseJson<T>(str: string, fallback: T): T {
   try {
     return JSON.parse(str) as T;
@@ -236,167 +225,282 @@ function safeParseJson<T>(str: string, fallback: T): T {
   }
 }
 
-export function generateNextOrderNumber(): string {
-  const row = db.prepare('SELECT COUNT(*) as count FROM orders').get() as { count: number };
-  const seq = 1001 + row.count;
+export async function hydrateOrders(orders: OrderRow[]) {
+  if (orders.length === 0) return [];
+  const sb = getSupabase();
+
+  const orderIds = orders.map((o) => Number(o.id));
+  const tableIds = Array.from(new Set(orders.map((o) => Number(o.table_id))));
+
+  const [{ data: tables }, { data: items }, { data: invoices }, { data: payments }] = await Promise.all([
+    sb.from('tables').select('id, table_code, qr_token').in('id', tableIds),
+    sb.from('order_items').select('*').in('order_id', orderIds).order('id', { ascending: true }),
+    sb.from('invoices').select('*').in('order_id', orderIds),
+    sb.from('payments').select('*').in('order_id', orderIds).order('id', { ascending: false }),
+  ]);
+
+  const tableMap = new Map<number, { table_code: string | null; qr_token: string }>();
+  for (const t of tables || []) {
+    tableMap.set(Number(t.id), t as { table_code: string | null; qr_token: string });
+  }
+
+  const itemsMap = new Map<number, OrderItemRow[]>();
+  for (const item of (items || []) as OrderItemRow[]) {
+    const oid = Number(item.order_id);
+    const list = itemsMap.get(oid) || [];
+    list.push(item);
+    itemsMap.set(oid, list);
+  }
+
+  const invoiceMap = new Map<number, Record<string, unknown>>();
+  for (const inv of (invoices || []) as Record<string, unknown>[]) {
+    invoiceMap.set(Number(inv.order_id), inv);
+  }
+
+  const paymentsMap = new Map<number, Record<string, unknown>[]>();
+  for (const pay of (payments || []) as Record<string, unknown>[]) {
+    const oid = Number(pay.order_id);
+    const list = paymentsMap.get(oid) || [];
+    list.push(pay);
+    paymentsMap.set(oid, list);
+  }
+
+  const nowIso = new Date().toISOString();
+  return orders.map((order) => {
+    const oid = Number(order.id);
+    const tableRow = tableMap.get(Number(order.table_id));
+    const resolvedTableCode = formatTableUniqueId(
+      Number(order.table_id),
+      order.table_code_snapshot || tableRow?.table_code
+    );
+    const orderItems = itemsMap.get(oid) || [];
+
+    return {
+      ...order,
+      id: oid,
+      table_id: Number(order.table_id),
+      table_code_snapshot: resolvedTableCode,
+      table_unique_id: resolvedTableCode,
+      items: orderItems.map((item) => ({
+        ...item,
+        id: Number(item.id),
+        order_id: Number(item.order_id),
+        menu_item_id: item.menu_item_id ? Number(item.menu_item_id) : null,
+        status_history: safeParseJson(item.status_history_json, []),
+      })),
+      invoice: invoiceMap.get(oid) || null,
+      payments: paymentsMap.get(oid) || [],
+      serverNow: nowIso,
+    };
+  });
+}
+
+export async function hydrateOrder(orderId: number) {
+  const sb = getSupabase();
+  const { data: order } = await sb.from('orders').select('*').eq('id', orderId).maybeSingle();
+  if (!order) return null;
+  const hydrated = await hydrateOrders([order as OrderRow]);
+  return hydrated[0] || null;
+}
+
+export async function hydrateOrderByTrackingToken(trackingToken: string) {
+  const sb = getSupabase();
+  const { data: order } = await sb
+    .from('orders')
+    .select('*')
+    .eq('tracking_token', trackingToken)
+    .maybeSingle();
+  if (!order) return null;
+  const hydrated = await hydrateOrders([order as OrderRow]);
+  return hydrated[0] || null;
+}
+
+export async function generateNextOrderNumber(): Promise<string> {
+  const { count } = await getSupabase()
+    .from('orders')
+    .select('id', { count: 'exact', head: true });
+  const seq = 1001 + (count ?? 0);
   const suffix = crypto.randomInt(10, 99);
   return `KK-${seq}-${suffix}`;
 }
 
-export function generateNextInvoiceNumber(): string {
-  const row = db.prepare('SELECT COUNT(*) as count FROM invoices').get() as { count: number };
-  const seq = 5001 + row.count;
+export async function generateNextInvoiceNumber(): Promise<string> {
+  const { count } = await getSupabase()
+    .from('invoices')
+    .select('id', { count: 'exact', head: true });
+  const seq = 5001 + (count ?? 0);
   const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   return `INV-${datePart}-${seq}`;
 }
 
-export function createCustomerOrder(params: {
+export async function createCustomerOrder(params: {
   tableId?: string;
   qrToken?: string;
   items: { menuItemId: number; quantity: number; specialInstructions?: string }[];
   specialInstructions?: string;
   clientRequestId?: string;
 }) {
-  return runInTransaction(() => {
-    if (params.clientRequestId) {
-      const existing = db
-        .prepare('SELECT id FROM orders WHERE client_request_id = ?')
-        .get(params.clientRequestId) as { id: number } | undefined;
-      if (existing) {
-        return { order: hydrateOrder(existing.id)!, deduplicated: true };
-      }
+  const sb = getSupabase();
+
+  if (params.clientRequestId) {
+    const { data: existing } = await sb
+      .from('orders')
+      .select('id')
+      .eq('client_request_id', params.clientRequestId)
+      .maybeSingle();
+    if (existing) {
+      return { order: (await hydrateOrder(Number(existing.id)))!, deduplicated: true };
+    }
+  }
+
+  const identifier = (params.tableId || params.qrToken || '').trim();
+  const table = await findTableByIdentifier(identifier);
+
+  if (!table || table.is_archived === 1) {
+    throw new Error('TABLE_NOT_FOUND');
+  }
+  if (table.is_active !== 1) {
+    throw new Error('TABLE_INACTIVE');
+  }
+  if (!params.items || params.items.length === 0) {
+    throw new Error('EMPTY_ORDER');
+  }
+
+  const { data: settings, error: settingsErr } = await sb
+    .from('restaurant_settings')
+    .select('tax_percent, service_charge_percent')
+    .eq('id', 1)
+    .single();
+  if (settingsErr || !settings) throw new Error('SETTINGS_MISSING');
+
+  const requestedIds = Array.from(new Set(params.items.map((l) => l.menuItemId)));
+  const { data: menuRows, error: menuErr } = await sb
+    .from('menu_items')
+    .select('id, category_id, name_en, name_ta, price, is_available, is_active, prep_duration_mins')
+    .in('id', requestedIds);
+  if (menuErr) throw new Error(menuErr.message);
+
+  const catIds = Array.from(new Set((menuRows || []).map((m) => Number(m.category_id))));
+  const { data: catRows } = catIds.length
+    ? await sb.from('categories').select('id, is_active').in('id', catIds)
+    : { data: [] };
+
+  const catActiveMap = new Map<number, number>();
+  for (const c of catRows || []) {
+    catActiveMap.set(Number(c.id), Number(c.is_active));
+  }
+  const menuMap = new Map<number, any>();
+  for (const m of menuRows || []) {
+    menuMap.set(Number(m.id), m);
+  }
+
+  const validatedLines: {
+    menuItemId: number;
+    nameEn: string;
+    nameTa: string;
+    price: number;
+    quantity: number;
+    specialInstructions: string;
+    prepDurationMins: number;
+  }[] = [];
+
+  let subtotal = 0;
+  for (const line of params.items) {
+    const menuItem = menuMap.get(line.menuItemId);
+    const catActive = menuItem ? catActiveMap.get(Number(menuItem.category_id)) : 0;
+
+    if (
+      !menuItem ||
+      menuItem.is_active !== 1 ||
+      catActive !== 1 ||
+      menuItem.is_available !== 1
+    ) {
+      throw new Error(`ITEM_UNAVAILABLE:${menuItem?.name_en || line.menuItemId}`);
     }
 
-    const identifier = (params.tableId || params.qrToken || '').trim();
-    const table = findTableByIdentifier(identifier);
+    const qty = Math.max(1, Math.min(50, Math.floor(line.quantity)));
+    subtotal = roundMoney(subtotal + Number(menuItem.price) * qty);
 
-    if (!table || table.is_archived === 1) {
-      throw new Error('TABLE_NOT_FOUND');
-    }
+    validatedLines.push({
+      menuItemId: Number(menuItem.id),
+      nameEn: menuItem.name_en,
+      nameTa: menuItem.name_ta,
+      price: Number(menuItem.price),
+      quantity: qty,
+      specialInstructions: (line.specialInstructions || '').trim().slice(0, 200),
+      prepDurationMins: Number(menuItem.prep_duration_mins),
+    });
+  }
 
-    if (table.is_active !== 1) {
-      throw new Error('TABLE_INACTIVE');
-    }
+  const taxPercent = Number(settings.tax_percent);
+  const servicePercent = Number(settings.service_charge_percent);
+  const taxAmount = roundMoney((subtotal * taxPercent) / 100);
+  const serviceChargeAmount = roundMoney((subtotal * servicePercent) / 100);
+  const grandTotal = roundMoney(subtotal + taxAmount + serviceChargeAmount);
+  const orderNumber = await generateNextOrderNumber();
+  const trackingToken = crypto.randomBytes(20).toString('hex');
+  const nowIso = new Date().toISOString();
+  const tableCode = formatTableUniqueId(Number(table.id), table.table_code);
 
-    if (!params.items || params.items.length === 0) {
-      throw new Error('EMPTY_ORDER');
-    }
-
-    const settings = db
-      .prepare('SELECT tax_percent, service_charge_percent FROM restaurant_settings WHERE id = 1')
-      .get() as { tax_percent: number; service_charge_percent: number };
-
-    const validatedLines: {
-      menuItemId: number;
-      nameEn: string;
-      nameTa: string;
-      price: number;
-      quantity: number;
-      specialInstructions: string;
-      prepDurationMins: number;
-    }[] = [];
-
-    let subtotal = 0;
-
-    for (const line of params.items) {
-      const menuItem = db
-        .prepare(
-          `SELECT m.id, m.name_en, m.name_ta, m.price, m.is_available, m.is_active, m.prep_duration_mins, c.is_active as cat_active
-           FROM menu_items m
-           JOIN categories c ON m.category_id = c.id
-           WHERE m.id = ?`
-        )
-        .get(line.menuItemId) as
-        | {
-            id: number;
-            name_en: string;
-            name_ta: string;
-            price: number;
-            is_available: number;
-            is_active: number;
-            prep_duration_mins: number;
-            cat_active: number;
-          }
-        | undefined;
-
-      if (!menuItem || menuItem.is_active !== 1 || menuItem.cat_active !== 1 || menuItem.is_available !== 1) {
-        throw new Error(`ITEM_UNAVAILABLE:${menuItem?.name_en || line.menuItemId}`);
-      }
-
-      const qty = Math.max(1, Math.min(50, Math.floor(line.quantity)));
-      subtotal = roundMoney(subtotal + menuItem.price * qty);
-
-      validatedLines.push({
-        menuItemId: menuItem.id,
-        nameEn: menuItem.name_en,
-        nameTa: menuItem.name_ta,
-        price: menuItem.price,
-        quantity: qty,
-        specialInstructions: (line.specialInstructions || '').trim().slice(0, 200),
-        prepDurationMins: menuItem.prep_duration_mins,
-      });
-    }
-
-    const taxAmount = roundMoney((subtotal * settings.tax_percent) / 100);
-    const serviceChargeAmount = roundMoney((subtotal * settings.service_charge_percent) / 100);
-    const grandTotal = roundMoney(subtotal + taxAmount + serviceChargeAmount);
-    const orderNumber = generateNextOrderNumber();
-    const trackingToken = crypto.randomBytes(20).toString('hex');
-    const nowIso = new Date().toISOString();
-
-    const tableCode = formatTableUniqueId(table.id, table.table_code);
-
-    const insertOrder = db.prepare(`
-      INSERT INTO orders (
-        order_number, tracking_token, client_request_id, table_id, table_name_snapshot, table_code_snapshot,
-        subtotal, discount_amount, tax_percent_snapshot, tax_amount,
-        service_charge_percent_snapshot, service_charge_amount, grand_total,
-        overall_status, payment_status, special_instructions, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 'NEW', 'Pending', ?, ?, ?)
-    `);
-
-    const orderResult = insertOrder.run(
-      orderNumber,
-      trackingToken,
-      params.clientRequestId || null,
-      table.id,
-      table.name,
-      tableCode,
+  const { data: insertedOrder, error: orderErr } = await sb
+    .from('orders')
+    .insert({
+      order_number: orderNumber,
+      tracking_token: trackingToken,
+      client_request_id: params.clientRequestId || null,
+      table_id: Number(table.id),
+      table_name_snapshot: table.name,
+      table_code_snapshot: tableCode,
       subtotal,
-      settings.tax_percent,
-      taxAmount,
-      settings.service_charge_percent,
-      serviceChargeAmount,
-      grandTotal,
-      (params.specialInstructions || '').trim().slice(0, 400),
-      nowIso,
-      nowIso
-    );
+      discount_amount: 0,
+      tax_percent_snapshot: taxPercent,
+      tax_amount: taxAmount,
+      service_charge_percent_snapshot: servicePercent,
+      service_charge_amount: serviceChargeAmount,
+      grand_total: grandTotal,
+      overall_status: 'NEW',
+      payment_status: 'Pending',
+      special_instructions: (params.specialInstructions || '').trim().slice(0, 400),
+      created_at: nowIso,
+      updated_at: nowIso,
+    })
+    .select('id')
+    .single();
 
-    const orderId = Number(orderResult.lastInsertRowid);
-    const insertItem = db.prepare(`
-      INSERT INTO order_items (
-        order_id, menu_item_id, name_en_snapshot, name_ta_snapshot,
-        unit_price_snapshot, quantity, special_instructions, dish_status,
-        prep_duration_mins, status_history_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)
-    `);
-
-    for (const line of validatedLines) {
-      const history = JSON.stringify([{ status: 'Pending', at: nowIso }]);
-      insertItem.run(
-        orderId,
-        line.menuItemId,
-        line.nameEn,
-        line.nameTa,
-        line.price,
-        line.quantity,
-        line.specialInstructions,
-        line.prepDurationMins,
-        history
-      );
+  if (orderErr) {
+    // Handle concurrent duplicate client_request_id race cleanly
+    if (params.clientRequestId && orderErr.code === '23505') {
+      const { data: existing } = await sb
+        .from('orders')
+        .select('id')
+        .eq('client_request_id', params.clientRequestId)
+        .maybeSingle();
+      if (existing) {
+        return { order: (await hydrateOrder(Number(existing.id)))!, deduplicated: true };
+      }
     }
+    throw new Error(orderErr.message);
+  }
 
-    return { order: hydrateOrder(orderId)!, deduplicated: false };
-  });
+  const orderId = Number(insertedOrder.id);
+  const history = JSON.stringify([{ status: 'Pending', at: nowIso }]);
+
+  const { error: itemsErr } = await sb.from('order_items').insert(
+    validatedLines.map((line) => ({
+      order_id: orderId,
+      menu_item_id: line.menuItemId,
+      name_en_snapshot: line.nameEn,
+      name_ta_snapshot: line.nameTa,
+      unit_price_snapshot: line.price,
+      quantity: line.quantity,
+      special_instructions: line.specialInstructions,
+      dish_status: 'Pending',
+      prep_duration_mins: line.prepDurationMins,
+      status_history_json: history,
+    }))
+  );
+
+  if (itemsErr) throw new Error(itemsErr.message);
+
+  return { order: (await hydrateOrder(orderId))!, deduplicated: false };
 }

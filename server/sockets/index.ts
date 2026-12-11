@@ -1,6 +1,6 @@
 import type { Server as HttpServer } from 'node:http';
 import { Server as SocketIOServer } from 'socket.io';
-import { db } from '../config/db.ts';
+import { getSupabase } from '../config/supabase.ts';
 import { verifyAdminToken } from '../middleware/auth.ts';
 
 let ioInstance: SocketIOServer | null = null;
@@ -13,13 +13,13 @@ export function initSockets(httpServer: HttpServer): SocketIOServer {
     },
   });
 
-  io.on('connection', (socket) => {
+  io.on('connection', async (socket) => {
     const authToken = typeof socket.handshake.auth?.token === 'string' ? socket.handshake.auth.token : '';
     const trackingToken =
       typeof socket.handshake.auth?.trackingToken === 'string' ? socket.handshake.auth.trackingToken : '';
 
     if (authToken) {
-      const admin = verifyAdminToken(authToken);
+      const admin = await verifyAdminToken(authToken);
       if (admin) {
         socket.join('admin');
         socket.data.admin = admin;
@@ -30,20 +30,35 @@ export function initSockets(httpServer: HttpServer): SocketIOServer {
     }
 
     if (trackingToken) {
-      const exists = db.prepare('SELECT id FROM orders WHERE tracking_token = ?').get(trackingToken);
-      if (exists) {
-        socket.join(`track:${trackingToken}`);
-        socket.emit('socket:ready', { role: 'customer', trackingToken });
+      try {
+        const { data: exists } = await getSupabase()
+          .from('orders')
+          .select('id')
+          .eq('tracking_token', trackingToken)
+          .maybeSingle();
+        if (exists) {
+          socket.join(`track:${trackingToken}`);
+          socket.emit('socket:ready', { role: 'customer', trackingToken });
+        }
+      } catch {
+        // ignore transient lookup failures
       }
     }
 
-    // Allow customer client to join verified tracking room after placing an order
-    socket.on('track:join', (token: unknown) => {
+    socket.on('track:join', async (token: unknown) => {
       if (typeof token !== 'string' || token.length < 16) return;
-      const exists = db.prepare('SELECT id FROM orders WHERE tracking_token = ?').get(token);
-      if (exists) {
-        socket.join(`track:${token}`);
-        socket.emit('track:joined', { trackingToken: token });
+      try {
+        const { data: exists } = await getSupabase()
+          .from('orders')
+          .select('id')
+          .eq('tracking_token', token)
+          .maybeSingle();
+        if (exists) {
+          socket.join(`track:${token}`);
+          socket.emit('track:joined', { trackingToken: token });
+        }
+      } catch {
+        // ignore transient lookup failures
       }
     });
   });
@@ -56,7 +71,10 @@ export function getIO(): SocketIOServer | null {
   return ioInstance;
 }
 
-export function broadcastOrderUpdate(order: { tracking_token: string } & Record<string, unknown>, eventName = 'order:updated'): void {
+export function broadcastOrderUpdate(
+  order: { tracking_token: string } & Record<string, unknown>,
+  eventName = 'order:updated'
+): void {
   if (!ioInstance) return;
   ioInstance.to('admin').emit(eventName, order);
   if (order.tracking_token) {

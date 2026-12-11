@@ -1,18 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, KeyRound, Lock, ShieldCheck } from 'lucide-react';
+import { Check, Copy, Database, Eye, EyeOff, KeyRound, Lock, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { apiFetch } from '../../utils/api';
 
+const GRANT_SQL = `GRANT USAGE ON SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role;`;
+
 export default function AdminLoginPage() {
-  const { admin, authLoading, tempAuthBypass, login, claimAdmin, enterTempSession } = useAuth();
+  const { admin, authLoading, tempAuthBypass, dbSetupRequired, login, claimAdmin, enterTempSession } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
   const [checking, setChecking] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [hasEnvPasscode, setHasEnvPasscode] = useState(false);
+  const [needsDbGrant, setNeedsDbGrant] = useState(dbSetupRequired);
+  const [copiedSql, setCopiedSql] = useState(false);
 
   const [name, setName] = useState('Restaurant Owner');
   const [email, setEmail] = useState('');
@@ -27,15 +33,37 @@ export default function AdminLoginPage() {
     }
   }, [admin, navigate]);
 
-  useEffect(() => {
-    apiFetch<{ needsSetup: boolean; hasEnvPasscode: boolean }>('/api/auth/setup-status')
+  const checkSetupStatus = useCallback(() => {
+    setChecking(true);
+    setError('');
+    apiFetch<{ needsSetup: boolean; hasEnvPasscode: boolean; dbSetupRequired?: boolean }>('/api/auth/setup-status')
       .then((d) => {
+        setNeedsDbGrant(Boolean(d.dbSetupRequired));
         setNeedsSetup(d.needsSetup);
         setHasEnvPasscode(d.hasEnvPasscode);
+        if (!d.dbSetupRequired && dbSetupRequired) {
+          window.location.reload();
+        }
       })
-      .catch(() => {})
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : 'Unable to connect to database.');
+      })
       .finally(() => setChecking(false));
-  }, []);
+  }, [dbSetupRequired]);
+
+  useEffect(() => {
+    checkSetupStatus();
+  }, [checkSetupStatus]);
+
+  const handleCopySql = async () => {
+    try {
+      await navigator.clipboard.writeText(GRANT_SQL);
+      setCopiedSql(true);
+      setTimeout(() => setCopiedSql(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   const handleGeneratePassword = () => {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%';
@@ -72,21 +100,31 @@ export default function AdminLoginPage() {
         <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm space-y-6">
           <div className="space-y-2">
             <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center">
-              {needsSetup ? <ShieldCheck className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
+              {needsDbGrant ? (
+                <Database className="w-5 h-5" />
+              ) : needsSetup ? (
+                <ShieldCheck className="w-5 h-5" />
+              ) : (
+                <Lock className="w-5 h-5" />
+              )}
             </div>
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
               {checking
                 ? 'Checking Console Access...'
-                : needsSetup
-                  ? 'Initial Owner Setup'
-                  : 'Restaurant Admin Sign In'}
+                : needsDbGrant
+                  ? 'Finish Supabase Setup'
+                  : needsSetup
+                    ? 'Initial Owner Setup'
+                    : 'Restaurant Admin Sign In'}
             </h1>
             <p className="text-sm text-slate-600">
-              {needsSetup
-                ? 'Claim the initial owner account to secure your Admin, Kitchen, and Cashier workspace.'
-                : hasEnvPasscode
-                  ? 'Enter your configured administrator passcode or email credentials.'
-                  : 'Sign in with your administrator credentials to manage orders, kitchen, and billing.'}
+              {needsDbGrant
+                ? 'Run this one-time permission SQL in your Supabase Dashboard → SQL Editor, then click Retry Connection.'
+                : needsSetup
+                  ? 'Claim the initial owner account to secure your Admin, Kitchen, and Cashier workspace.'
+                  : hasEnvPasscode
+                    ? 'Enter your configured administrator passcode or email credentials.'
+                    : 'Sign in with your administrator credentials to manage orders, kitchen, and billing.'}
             </p>
           </div>
 
@@ -96,7 +134,31 @@ export default function AdminLoginPage() {
             </div>
           ) : null}
 
-          {!checking && !authLoading && tempAuthBypass ? (
+          {!checking && needsDbGrant ? (
+            <div className="space-y-4">
+              <pre className="rounded-xl bg-slate-900 text-slate-100 p-4 text-xs font-mono overflow-x-auto leading-relaxed">
+                {GRANT_SQL}
+              </pre>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopySql}
+                  className="flex-1 inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
+                >
+                  {copiedSql ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                  {copiedSql ? 'Copied SQL' : 'Copy SQL'}
+                </button>
+                <button
+                  type="button"
+                  onClick={checkSetupStatus}
+                  className="flex-1 inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Retry Connection
+                </button>
+              </div>
+            </div>
+          ) : !checking && !authLoading && tempAuthBypass ? (
             <div className="space-y-4">
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                 Temporary open access is active. No admin email or password is required right now.

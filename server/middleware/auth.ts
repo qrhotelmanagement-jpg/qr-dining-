@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
-import { db } from '../config/db.ts';
+import { getSupabase } from '../config/supabase.ts';
 
 const EPHEMERAL_JWT_SECRET = crypto.randomBytes(32).toString('hex');
 
@@ -25,29 +25,31 @@ export function signAdminToken(payload: AdminJwtPayload): string {
   return jwt.sign(payload, getJwtSecret(), { expiresIn: '12h' });
 }
 
-export function verifyAdminToken(token: string): AdminJwtPayload | null {
+export async function verifyAdminToken(token: string): Promise<AdminJwtPayload | null> {
   try {
     const decoded = jwt.verify(token, getJwtSecret()) as AdminJwtPayload;
     if (!decoded || typeof decoded.adminId !== 'number') {
       return null;
     }
-    // Confirm admin still exists & is active in DB (or is env-passcode / temp-bypass superadmin id 0)
     if (decoded.adminId === 0) {
       return process.env.ADMIN_PASSCODE?.trim() || process.env.TEMP_SKIP_ADMIN_AUTH?.trim() === 'true'
         ? decoded
         : null;
     }
-    const adminRow = db
-      .prepare('SELECT id, email, name, role, is_active FROM admins WHERE id = ?')
-      .get(decoded.adminId) as
-      | { id: number; email: string; name: string; role: string; is_active: number }
-      | undefined;
 
-    if (!adminRow || adminRow.is_active !== 1) {
+    const sb = getSupabase();
+    const { data: adminRow, error } = await sb
+      .from('admins')
+      .select('id, email, name, role, is_active')
+      .eq('id', decoded.adminId)
+      .maybeSingle();
+
+    if (error || !adminRow || adminRow.is_active !== 1) {
       return null;
     }
+
     return {
-      adminId: adminRow.id,
+      adminId: Number(adminRow.id),
       email: adminRow.email,
       name: adminRow.name,
       role: adminRow.role,
@@ -57,14 +59,18 @@ export function verifyAdminToken(token: string): AdminJwtPayload | null {
   }
 }
 
-export function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+export async function requireAdmin(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Authentication required' });
     return;
   }
   const token = authHeader.slice(7).trim();
-  const admin = verifyAdminToken(token);
+  const admin = await verifyAdminToken(token);
   if (!admin) {
     res.status(401).json({ error: 'Invalid or expired session token' });
     return;

@@ -15,7 +15,7 @@ const COLUMNS: { id: string; title: string; statuses: OrderRecord['overall_statu
 const DISH_STATUSES: DishStatus[] = ['Pending', 'Preparing', 'Ready', 'Served'];
 
 export default function KitchenPage() {
-  const { socket } = useAuth();
+  const { socket, socketConnected } = useAuth();
   const { showToast } = useToast();
 
   const [orders, setOrders] = useState<OrderRecord[]>([]);
@@ -24,23 +24,38 @@ export default function KitchenPage() {
   const [nowMs, setNowMs] = useState(Date.now());
   const [busyItemKey, setBusyItemKey] = useState<string | null>(null);
 
-  const fetchKitchen = useCallback(async () => {
-    try {
-      const data = await apiFetch<{ orders: OrderRecord[]; serverNow: string }>('/api/admin/kitchen/orders');
-      setOrders(data.orders);
-      if (data.serverNow) {
-        setClockOffsetMs(new Date(data.serverNow).getTime() - Date.now());
+  const fetchKitchen = useCallback(
+    async (silent = false) => {
+      try {
+        const data = await apiFetch<{ orders: OrderRecord[]; serverNow: string }>('/api/admin/kitchen/orders');
+        setOrders(data.orders);
+        if (data.serverNow) {
+          setClockOffsetMs(new Date(data.serverNow).getTime() - Date.now());
+        }
+      } catch (err) {
+        if (!silent) {
+          showToast(err instanceof Error ? err.message : 'Failed to load kitchen queue.', 'error');
+        }
+      } finally {
+        setLoading(false);
       }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load kitchen queue.', 'error');
-    } finally {
-      setLoading(false);
-    }
-  }, [showToast]);
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     fetchKitchen();
   }, [fetchKitchen]);
+
+  useEffect(() => {
+    if (socketConnected) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchKitchen(true);
+      }
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [socketConnected, fetchKitchen]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -51,7 +66,7 @@ export default function KitchenPage() {
 
   useEffect(() => {
     if (!socket) return;
-    const sync = () => fetchKitchen();
+    const sync = () => fetchKitchen(true);
     socket.on('order:updated', sync);
     socket.on('payment:updated', sync);
     return () => {
@@ -96,7 +111,7 @@ export default function KitchenPage() {
         </div>
         <button
           type="button"
-          onClick={fetchKitchen}
+          onClick={() => fetchKitchen(false)}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 self-start"
         >
           <RefreshCw className="w-3.5 h-3.5" />

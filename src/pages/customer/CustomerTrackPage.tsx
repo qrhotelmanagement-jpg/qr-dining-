@@ -35,12 +35,15 @@ export default function CustomerTrackPage() {
     }
   })();
 
+  const isVercelHost = typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
+
   const [order, setOrder] = useState<OrderRecord | null>(null);
   const [settings, setSettings] = useState<Partial<RestaurantSettings> | null>(null);
   const [serverQrToken, setServerQrToken] = useState('');
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [socketOnline, setSocketOnline] = useState(false);
+  const [realtimeSupported, setRealtimeSupported] = useState(!isVercelHost);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [nowMs, setNowMs] = useState(Date.now());
 
@@ -79,39 +82,68 @@ export default function CustomerTrackPage() {
   }, [clockOffsetMs]);
 
   useEffect(() => {
-    if (!trackingToken) return;
-    const socket = io({
-      auth: { trackingToken },
-      transports: ['websocket', 'polling'],
-    });
+    if (!trackingToken || isVercelHost) return;
+    let active = true;
+    let socket: ReturnType<typeof io> | null = null;
 
-    socket.on('connect', () => {
-      setSocketOnline(true);
-      socket.emit('track:join', trackingToken);
-      // Re-fetch authoritative state on reconnect
-      fetchOrder();
-    });
-
-    socket.on('disconnect', () => {
-      setSocketOnline(false);
-    });
-
-    const handleOrderEvent = (updated: OrderRecord) => {
-      if (updated && updated.tracking_token === trackingToken) {
-        setOrder(updated);
-        if (updated.serverNow) {
-          setClockOffsetMs(new Date(updated.serverNow).getTime() - Date.now());
+    (async () => {
+      try {
+        const health = await apiFetch<{ realtime?: boolean }>('/api/health');
+        if (!active) return;
+        if (health.realtime === false) {
+          setRealtimeSupported(false);
+          return;
         }
+      } catch {
+        // proceed with socket attempt if health check fails transiently
       }
-    };
 
-    socket.on('order:updated', handleOrderEvent);
-    socket.on('payment:updated', handleOrderEvent);
+      if (!active) return;
+      socket = io({
+        auth: { trackingToken },
+        transports: ['websocket', 'polling'],
+        reconnectionAttempts: 3,
+      });
+
+      socket.on('connect', () => {
+        setSocketOnline(true);
+        socket?.emit('track:join', trackingToken);
+        fetchOrder();
+      });
+
+      socket.on('disconnect', () => {
+        setSocketOnline(false);
+      });
+
+      const handleOrderEvent = (updated: OrderRecord) => {
+        if (updated && updated.tracking_token === trackingToken) {
+          setOrder(updated);
+          if (updated.serverNow) {
+            setClockOffsetMs(new Date(updated.serverNow).getTime() - Date.now());
+          }
+        }
+      };
+
+      socket.on('order:updated', handleOrderEvent);
+      socket.on('payment:updated', handleOrderEvent);
+    })();
 
     return () => {
-      socket.disconnect();
+      active = false;
+      if (socket) socket.disconnect();
     };
-  }, [trackingToken, fetchOrder]);
+  }, [trackingToken, isVercelHost, fetchOrder]);
+
+  useEffect(() => {
+    if (socketOnline) return;
+    if (order?.overall_status === 'COMPLETED' || order?.overall_status === 'REJECTED') return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchOrder();
+      }
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [socketOnline, order?.overall_status, fetchOrder]);
 
   if (loading) {
     return (
@@ -160,10 +192,12 @@ export default function CustomerTrackPage() {
           <div className="flex items-center gap-3 shrink-0">
             <span className="inline-flex items-center gap-1.5 text-xs text-slate-600">
               <span
-                className={`w-2 h-2 rounded-full ${socketOnline ? 'bg-emerald-600' : 'bg-amber-500'}`}
+                className={`w-2 h-2 rounded-full ${
+                  socketOnline ? 'bg-emerald-600' : realtimeSupported ? 'bg-amber-500' : 'bg-emerald-600'
+                }`}
                 aria-hidden="true"
               />
-              {socketOnline ? 'Live updates active' : 'Syncing'}
+              {socketOnline ? 'Live updates active' : realtimeSupported ? 'Syncing' : 'Auto-refreshing'}
             </span>
             <button
               type="button"

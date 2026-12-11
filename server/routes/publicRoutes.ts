@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
-import { db } from '../config/db.ts';
+import { getSupabase } from '../config/supabase.ts';
 import {
   createCustomerOrder,
   findTableByIdentifier,
@@ -20,126 +20,121 @@ const orderLimiter = rateLimit({
   message: { error: 'Too many order requests from this device. Please wait a moment.' },
 });
 
-router.get('/settings', (_req, res) => {
-  const settings = db
-    .prepare(
-      `SELECT name, tamil_name, logo_url, address, phone, email, currency,
-              tax_percent, service_charge_percent, default_language, available_languages, opening_hours
-       FROM restaurant_settings WHERE id = 1`
-    )
-    .get();
-  res.json({ settings });
+const PUBLIC_SETTINGS_COLS =
+  'name, tamil_name, logo_url, address, phone, email, currency, tax_percent, service_charge_percent, default_language, available_languages, opening_hours';
+
+async function getActivePublicMenu() {
+  const sb = getSupabase();
+  const [{ data: settings }, { data: categories }, { data: items }] = await Promise.all([
+    sb.from('restaurant_settings').select(PUBLIC_SETTINGS_COLS).eq('id', 1).maybeSingle(),
+    sb
+      .from('categories')
+      .select('id, name_en, name_ta, image_url, display_order')
+      .eq('is_active', 1)
+      .order('display_order', { ascending: true })
+      .order('id', { ascending: true }),
+    sb
+      .from('menu_items')
+      .select(
+        'id, category_id, name_en, name_ta, description_en, description_ta, price, image_url, is_available, is_popular, is_recommended, prep_duration_mins'
+      )
+      .eq('is_active', 1)
+      .eq('is_available', 1)
+      .order('is_popular', { ascending: false })
+      .order('id', { ascending: true }),
+  ]);
+
+  const activeCatIds = new Set((categories || []).map((c) => Number(c.id)));
+  const activeItems = (items || []).filter((m) => activeCatIds.has(Number(m.category_id)));
+
+  return {
+    settings,
+    categories: categories || [],
+    items: activeItems,
+  };
+}
+
+router.get('/settings', async (_req, res) => {
+  try {
+    const { data: settings, error } = await getSupabase()
+      .from('restaurant_settings')
+      .select(PUBLIC_SETTINGS_COLS)
+      .eq('id', 1)
+      .maybeSingle();
+    if (error) throw error;
+    res.json({ settings });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load settings.' });
+  }
 });
 
-router.get('/tables-preview', (_req, res) => {
-  const rows = db
-    .prepare(
-      `SELECT id, name, table_code, capacity, qr_token
-       FROM tables
-       WHERE is_active = 1 AND is_archived = 0
-       ORDER BY id ASC`
-    )
-    .all() as { id: number; name: string; table_code: string | null; capacity: number; qr_token: string }[];
-  const tables = rows.map((t) => {
-    const code = formatTableUniqueId(t.id, t.table_code);
-    return { ...t, table_code: code, uniqueId: code };
-  });
-  res.json({ tables });
+router.get('/tables-preview', async (_req, res) => {
+  try {
+    const { data: rows, error } = await getSupabase()
+      .from('tables')
+      .select('id, name, table_code, capacity, qr_token')
+      .eq('is_active', 1)
+      .eq('is_archived', 0)
+      .order('id', { ascending: true });
+    if (error) throw error;
+
+    const tables = (rows || []).map((t) => {
+      const code = formatTableUniqueId(Number(t.id), t.table_code);
+      return { ...t, id: Number(t.id), table_code: code, uniqueId: code };
+    });
+    res.json({ tables });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load tables.' });
+  }
 });
 
-router.get('/showcase-menu', (_req, res) => {
-  const settings = db
-    .prepare(
-      `SELECT name, tamil_name, logo_url, address, phone, email, currency,
-              tax_percent, service_charge_percent, default_language, available_languages, opening_hours
-       FROM restaurant_settings WHERE id = 1`
-    )
-    .get();
-
-  const categories = db
-    .prepare(
-      `SELECT id, name_en, name_ta, image_url, display_order
-       FROM categories
-       WHERE is_active = 1
-       ORDER BY display_order ASC, id ASC`
-    )
-    .all();
-
-  const items = db
-    .prepare(
-      `SELECT m.id, m.category_id, m.name_en, m.name_ta, m.description_en, m.description_ta,
-              m.price, m.image_url, m.is_available, m.is_popular, m.is_recommended, m.prep_duration_mins
-       FROM menu_items m
-       JOIN categories c ON m.category_id = c.id
-       WHERE m.is_active = 1 AND m.is_available = 1 AND c.is_active = 1
-       ORDER BY m.is_popular DESC, m.id ASC`
-    )
-    .all();
-
-  res.json({ settings, categories, items });
+router.get('/showcase-menu', async (_req, res) => {
+  try {
+    const data = await getActivePublicMenu();
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load menu.' });
+  }
 });
 
-router.get('/menu/:tableId', (req, res) => {
+router.get('/menu/:tableId', async (req, res) => {
   const tableIdentifier = req.params.tableId?.trim();
   if (!tableIdentifier || tableIdentifier.length > 128) {
     res.status(404).json({ error: 'Invalid table QR code.' });
     return;
   }
 
-  const table = findTableByIdentifier(tableIdentifier);
+  try {
+    const table = await findTableByIdentifier(tableIdentifier);
 
-  if (!table || table.is_archived === 1) {
-    res.status(404).json({ error: 'This table QR code is not recognized. Please ask your server for assistance.' });
-    return;
+    if (!table || table.is_archived === 1) {
+      res.status(404).json({ error: 'This table QR code is not recognized. Please ask your server for assistance.' });
+      return;
+    }
+
+    if (table.is_active !== 1) {
+      res.status(403).json({ error: 'This table QR code is currently deactivated.' });
+      return;
+    }
+
+    const { settings, categories, items } = await getActivePublicMenu();
+    const tableCode = formatTableUniqueId(Number(table.id), table.table_code);
+
+    res.json({
+      table: {
+        id: Number(table.id),
+        name: table.name,
+        capacity: table.capacity,
+        table_code: tableCode,
+        uniqueId: tableCode,
+      },
+      settings,
+      categories,
+      items,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load table menu.' });
   }
-
-  if (table.is_active !== 1) {
-    res.status(403).json({ error: 'This table QR code is currently deactivated.' });
-    return;
-  }
-
-  const settings = db
-    .prepare(
-      `SELECT name, tamil_name, logo_url, address, phone, email, currency,
-              tax_percent, service_charge_percent, default_language, available_languages, opening_hours
-       FROM restaurant_settings WHERE id = 1`
-    )
-    .get();
-
-  const categories = db
-    .prepare(
-      `SELECT id, name_en, name_ta, image_url, display_order
-       FROM categories
-       WHERE is_active = 1
-       ORDER BY display_order ASC, id ASC`
-    )
-    .all();
-
-  const items = db
-    .prepare(
-      `SELECT m.id, m.category_id, m.name_en, m.name_ta, m.description_en, m.description_ta,
-              m.price, m.image_url, m.is_available, m.is_popular, m.is_recommended, m.prep_duration_mins
-       FROM menu_items m
-       JOIN categories c ON m.category_id = c.id
-       WHERE m.is_active = 1 AND m.is_available = 1 AND c.is_active = 1
-       ORDER BY m.is_popular DESC, m.id ASC`
-    )
-    .all();
-
-  const tableCode = formatTableUniqueId(table.id, table.table_code);
-
-  res.json({
-    table: {
-      id: table.id,
-      name: table.name,
-      capacity: table.capacity,
-      table_code: tableCode,
-      uniqueId: tableCode,
-    },
-    settings,
-    categories,
-    items,
-  });
 });
 
 const createOrderSchema = z
@@ -163,7 +158,7 @@ const createOrderSchema = z
     message: 'Table ID is required.',
   });
 
-router.post('/orders', orderLimiter, (req, res) => {
+router.post('/orders', orderLimiter, async (req, res) => {
   const parsed = createOrderSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid order details. Please check your tray and try again.' });
@@ -171,7 +166,7 @@ router.post('/orders', orderLimiter, (req, res) => {
   }
 
   try {
-    const { order, deduplicated } = createCustomerOrder(parsed.data);
+    const { order, deduplicated } = await createCustomerOrder(parsed.data);
     if (!deduplicated) {
       broadcastOrderUpdate(order, 'order:new');
       broadcastTableUpdate(order.table_id);
@@ -196,40 +191,45 @@ router.post('/orders', orderLimiter, (req, res) => {
   }
 });
 
-router.get('/orders/track/:trackingToken', (req, res) => {
+router.get('/orders/track/:trackingToken', async (req, res) => {
   const trackingToken = req.params.trackingToken?.trim();
   if (!trackingToken || trackingToken.length < 16) {
     res.status(404).json({ error: 'Order tracking link is invalid.' });
     return;
   }
 
-  const order = hydrateOrderByTrackingToken(trackingToken);
-  if (!order) {
-    res.status(404).json({ error: 'Order not found.' });
-    return;
+  try {
+    const order = await hydrateOrderByTrackingToken(trackingToken);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+
+    const sb = getSupabase();
+    const [{ data: tableRow }, { data: settings }] = await Promise.all([
+      sb
+        .from('tables')
+        .select('table_code, qr_token, is_active, is_archived')
+        .eq('id', order.table_id)
+        .maybeSingle(),
+      sb
+        .from('restaurant_settings')
+        .select('name, tamil_name, logo_url, phone, currency')
+        .eq('id', 1)
+        .maybeSingle(),
+    ]);
+
+    res.json({
+      order,
+      settings,
+      tableQrToken:
+        tableRow && tableRow.is_active === 1 && tableRow.is_archived === 0
+          ? formatTableUniqueId(order.table_id, tableRow.table_code)
+          : '',
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load order tracking.' });
   }
-
-  const tableRow = db
-    .prepare('SELECT table_code, qr_token, is_active, is_archived FROM tables WHERE id = ?')
-    .get(order.table_id) as
-    | { table_code: string | null; qr_token: string; is_active: number; is_archived: number }
-    | undefined;
-
-  const settings = db
-    .prepare(
-      `SELECT name, tamil_name, logo_url, phone, currency
-       FROM restaurant_settings WHERE id = 1`
-    )
-    .get();
-
-  res.json({
-    order,
-    settings,
-    tableQrToken:
-      tableRow && tableRow.is_active === 1 && tableRow.is_archived === 0
-        ? formatTableUniqueId(order.table_id, tableRow.table_code)
-        : '',
-  });
 });
 
 export default router;

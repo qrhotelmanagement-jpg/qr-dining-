@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
-import { db } from '../config/db.ts';
+import { ensureSupabaseSeeded, getSupabase } from '../config/supabase.ts';
 import { requireAdmin, signAdminToken, type AuthenticatedRequest } from '../middleware/auth.ts';
 
 const router = Router();
@@ -19,32 +19,68 @@ function isTempAuthBypassEnabled(): boolean {
   return process.env.TEMP_SKIP_ADMIN_AUTH?.trim() === 'true';
 }
 
-router.get('/setup-status', (_req, res) => {
-  const countRow = db.prepare('SELECT COUNT(*) as count FROM admins').get() as { count: number };
+router.get('/setup-status', async (_req, res) => {
   const hasEnvPasscode = Boolean(process.env.ADMIN_PASSCODE?.trim());
   const tempAuthBypass = isTempAuthBypassEnabled();
-  res.json({
-    needsSetup: !tempAuthBypass && countRow.count === 0 && !hasEnvPasscode,
-    hasEnvPasscode,
-    tempAuthBypass,
-  });
+
+  try {
+    await ensureSupabaseSeeded();
+    const { count, error } = await getSupabase()
+      .from('admins')
+      .select('id', { count: 'exact', head: true });
+    if (error) throw error;
+
+    res.json({
+      needsSetup: !tempAuthBypass && (count ?? 0) === 0 && !hasEnvPasscode,
+      hasEnvPasscode,
+      tempAuthBypass,
+      realtime: !process.env.VERCEL,
+      dbSetupRequired: false,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String((err as { message?: string })?.message || '');
+    if (msg.toLowerCase().includes('permission denied')) {
+      res.json({
+        needsSetup: false,
+        hasEnvPasscode,
+        tempAuthBypass: false,
+        realtime: !process.env.VERCEL,
+        dbSetupRequired: true,
+      });
+      return;
+    }
+    res.status(500).json({ error: msg || 'Failed to check setup status.' });
+  }
 });
 
-router.post('/temp-session', authLimiter, (_req, res) => {
+router.post('/temp-session', authLimiter, async (_req, res) => {
   if (!isTempAuthBypassEnabled()) {
     res.status(403).json({ error: 'Temporary login bypass is disabled.' });
     return;
   }
 
-  const adminRow = db
-    .prepare('SELECT id, email, name, role FROM admins WHERE is_active = 1 ORDER BY id ASC LIMIT 1')
-    .get() as { id: number; email: string; name: string; role: string } | undefined;
+  try {
+    const { data: adminRow } = await getSupabase()
+      .from('admins')
+      .select('id, email, name, role')
+      .eq('is_active', 1)
+      .order('id', { ascending: true })
+      .limit(1)
+      .maybeSingle();
 
-  const payload = adminRow
-    ? { adminId: adminRow.id, email: adminRow.email, name: adminRow.name, role: adminRow.role }
-    : { adminId: 0, email: 'temp-admin@local', name: 'Temporary Admin', role: 'owner' };
+    const payload = adminRow
+      ? {
+          adminId: Number(adminRow.id),
+          email: adminRow.email,
+          name: adminRow.name,
+          role: adminRow.role,
+        }
+      : { adminId: 0, email: 'temp-admin@local', name: 'Temporary Admin', role: 'owner' };
 
-  res.json({ token: signAdminToken(payload), admin: payload });
+    res.json({ token: signAdminToken(payload), admin: payload });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to issue temporary session.' });
+  }
 });
 
 const claimSchema = z.object({
@@ -53,7 +89,7 @@ const claimSchema = z.object({
   password: z.string().min(8).max(128),
 });
 
-router.post('/claim-admin', authLimiter, (req, res) => {
+router.post('/claim-admin', authLimiter, async (req, res) => {
   const hasEnvPasscode = Boolean(process.env.ADMIN_PASSCODE?.trim());
   if (hasEnvPasscode) {
     res.status(403).json({ error: 'Admin setup is managed via server environment configuration.' });
@@ -66,27 +102,50 @@ router.post('/claim-admin', authLimiter, (req, res) => {
     return;
   }
 
-  const countRow = db.prepare('SELECT COUNT(*) as count FROM admins').get() as { count: number };
-  if (countRow.count > 0) {
-    res.status(409).json({ error: 'An administrator account has already been claimed.' });
-    return;
+  try {
+    const sb = getSupabase();
+    const { count, error: countErr } = await sb
+      .from('admins')
+      .select('id', { count: 'exact', head: true });
+    if (countErr) throw countErr;
+
+    if ((count ?? 0) > 0) {
+      res.status(409).json({ error: 'An administrator account has already been claimed.' });
+      return;
+    }
+
+    const passwordHash = bcrypt.hashSync(parsed.data.password, 10);
+    const emailLower = parsed.data.email.toLowerCase();
+
+    const { data: inserted, error: insertErr } = await sb
+      .from('admins')
+      .insert({
+        email: emailLower,
+        name: parsed.data.name,
+        role: 'owner',
+        password_hash: passwordHash,
+        is_active: 1,
+      })
+      .select('id')
+      .single();
+
+    if (insertErr) throw insertErr;
+
+    const payload = {
+      adminId: Number(inserted.id),
+      email: emailLower,
+      name: parsed.data.name,
+      role: 'owner',
+    };
+    const token = signAdminToken(payload);
+
+    res.status(201).json({
+      token,
+      admin: payload,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to claim admin.' });
   }
-
-  const passwordHash = bcrypt.hashSync(parsed.data.password, 10);
-  const emailLower = parsed.data.email.toLowerCase();
-
-  const result = db
-    .prepare('INSERT INTO admins (email, name, role, password_hash, is_active) VALUES (?, ?, ?, ?, 1)')
-    .run(emailLower, parsed.data.name, 'owner', passwordHash);
-
-  const adminId = Number(result.lastInsertRowid);
-  const payload = { adminId, email: emailLower, name: parsed.data.name, role: 'owner' };
-  const token = signAdminToken(payload);
-
-  res.status(201).json({
-    token,
-    admin: payload,
-  });
 });
 
 const loginSchema = z.object({
@@ -94,7 +153,7 @@ const loginSchema = z.object({
   password: z.string().min(1).max(128),
 });
 
-router.post('/login', authLimiter, (req, res) => {
+router.post('/login', authLimiter, async (req, res) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Valid credentials are required.' });
@@ -118,19 +177,30 @@ router.post('/login', authLimiter, (req, res) => {
     return;
   }
 
-  const admin = db
-    .prepare('SELECT id, email, name, role, password_hash, is_active FROM admins WHERE email = ?')
-    .get(parsed.data.email.toLowerCase()) as
-    | { id: number; email: string; name: string; role: string; password_hash: string; is_active: number }
-    | undefined;
+  try {
+    const { data: admin, error } = await getSupabase()
+      .from('admins')
+      .select('id, email, name, role, password_hash, is_active')
+      .eq('email', parsed.data.email.toLowerCase())
+      .maybeSingle();
 
-  if (!admin || admin.is_active !== 1 || !bcrypt.compareSync(parsed.data.password, admin.password_hash)) {
-    res.status(401).json({ error: 'Invalid email or password.' });
-    return;
+    if (error) throw error;
+
+    if (!admin || admin.is_active !== 1 || !bcrypt.compareSync(parsed.data.password, admin.password_hash)) {
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    const payload = {
+      adminId: Number(admin.id),
+      email: admin.email,
+      name: admin.name,
+      role: admin.role,
+    };
+    res.json({ token: signAdminToken(payload), admin: payload });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Authentication failed.' });
   }
-
-  const payload = { adminId: admin.id, email: admin.email, name: admin.name, role: admin.role };
-  res.json({ token: signAdminToken(payload), admin: payload });
 });
 
 router.get('/me', requireAdmin, (req: AuthenticatedRequest, res) => {
@@ -144,7 +214,7 @@ const updateCredentialsSchema = z.object({
   newPassword: z.string().min(6).max(128).optional().or(z.literal('')),
 });
 
-router.patch('/credentials', requireAdmin, authLimiter, (req: AuthenticatedRequest, res) => {
+router.patch('/credentials', requireAdmin, authLimiter, async (req: AuthenticatedRequest, res) => {
   if (!req.admin || req.admin.adminId <= 0) {
     res.status(400).json({ error: 'Credentials are managed via server environment passcode.' });
     return;
@@ -156,40 +226,51 @@ router.patch('/credentials', requireAdmin, authLimiter, (req: AuthenticatedReque
     return;
   }
 
-  const admin = db
-    .prepare('SELECT id, email, name, role, password_hash, is_active FROM admins WHERE id = ?')
-    .get(req.admin.adminId) as
-    | { id: number; email: string; name: string; role: string; password_hash: string; is_active: number }
-    | undefined;
+  try {
+    const sb = getSupabase();
+    const { data: admin, error } = await sb
+      .from('admins')
+      .select('id, email, name, role, password_hash, is_active')
+      .eq('id', req.admin.adminId)
+      .maybeSingle();
 
-  if (!admin || admin.is_active !== 1 || !bcrypt.compareSync(parsed.data.currentPassword, admin.password_hash)) {
-    res.status(401).json({ error: 'Current password is incorrect.' });
-    return;
+    if (error) throw error;
+
+    if (!admin || admin.is_active !== 1 || !bcrypt.compareSync(parsed.data.currentPassword, admin.password_hash)) {
+      res.status(401).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+
+    const nextEmail = (parsed.data.email || admin.email).toLowerCase();
+    const nextName = parsed.data.name || admin.name;
+    const nextPasswordHash = parsed.data.newPassword
+      ? bcrypt.hashSync(parsed.data.newPassword, 10)
+      : admin.password_hash;
+
+    const { data: conflict } = await sb
+      .from('admins')
+      .select('id')
+      .eq('email', nextEmail)
+      .neq('id', admin.id)
+      .maybeSingle();
+
+    if (conflict) {
+      res.status(409).json({ error: 'Another admin account already uses that email.' });
+      return;
+    }
+
+    const { error: updateErr } = await sb
+      .from('admins')
+      .update({ email: nextEmail, name: nextName, password_hash: nextPasswordHash })
+      .eq('id', admin.id);
+
+    if (updateErr) throw updateErr;
+
+    const payload = { adminId: Number(admin.id), email: nextEmail, name: nextName, role: admin.role };
+    res.json({ token: signAdminToken(payload), admin: payload });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update credentials.' });
   }
-
-  const nextEmail = (parsed.data.email || admin.email).toLowerCase();
-  const nextName = parsed.data.name || admin.name;
-  const nextPasswordHash = parsed.data.newPassword
-    ? bcrypt.hashSync(parsed.data.newPassword, 10)
-    : admin.password_hash;
-
-  const conflict = db
-    .prepare('SELECT id FROM admins WHERE email = ? AND id != ?')
-    .get(nextEmail, admin.id);
-  if (conflict) {
-    res.status(409).json({ error: 'Another admin account already uses that email.' });
-    return;
-  }
-
-  db.prepare('UPDATE admins SET email = ?, name = ?, password_hash = ? WHERE id = ?').run(
-    nextEmail,
-    nextName,
-    nextPasswordHash,
-    admin.id
-  );
-
-  const payload = { adminId: admin.id, email: nextEmail, name: nextName, role: admin.role };
-  res.json({ token: signAdminToken(payload), admin: payload });
 });
 
 export default router;
