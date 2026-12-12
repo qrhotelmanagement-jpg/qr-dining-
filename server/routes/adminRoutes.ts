@@ -25,6 +25,7 @@ import {
   broadcastTableUpdate,
   getIO,
 } from '../sockets/index.ts';
+import { GeminiServiceError, generateSalesAiInsights } from '../services/geminiService.ts';
 
 const router = Router();
 router.use(requireAdmin);
@@ -1797,6 +1798,48 @@ router.get('/reports', async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to build reports.' });
+  }
+});
+
+const aiInsightsSchema = z.object({
+  range: z.enum(['daily', 'weekly', 'monthly', 'yearly']),
+  from: z.string().max(40).optional().default(''),
+  to: z.string().max(40).optional().default(''),
+  restaurantName: z.string().trim().max(150).optional().default('Restaurant'),
+  question: z.string().trim().max(400).optional().default(''),
+  report: z.object({
+    summary: z.object({
+      totalOrders: z.number(),
+      collectedRevenue: z.number(),
+      refundedAmount: z.number(),
+      pendingAmount: z.number(),
+      paidOrdersCount: z.number(),
+      unpaidOrdersCount: z.number(),
+      cashCollected: z.number(),
+      upiCollected: z.number(),
+    }),
+    timeSeries: z.array(z.object({ date: z.string(), revenue: z.number(), orders: z.number() })).max(400),
+    bestDishes: z.array(z.object({ name: z.string(), total_qty: z.number(), paid_revenue: z.number() })).max(30),
+    leastDishes: z.array(z.object({ name: z.string(), total_qty: z.number(), paid_revenue: z.number() })).max(30),
+    categorySales: z.array(z.object({ category: z.string(), total_qty: z.number(), paid_revenue: z.number() })).max(50),
+    tableSales: z.array(z.object({ table_name: z.string(), order_count: z.number(), paid_revenue: z.number() })).max(100),
+  }),
+});
+
+router.post('/reports/ai-insights', async (req, res) => {
+  const parsed = aiInsightsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid analytics data payload for AI review.' });
+    return;
+  }
+
+  try {
+    const insights = await generateSalesAiInsights(parsed.data);
+    res.json({ insights });
+  } catch (err) {
+    const status = err instanceof GeminiServiceError ? err.status : 500;
+    const message = err instanceof Error ? err.message : 'Failed to generate AI sales insights.';
+    res.status(status).json({ error: message });
   }
 });
 

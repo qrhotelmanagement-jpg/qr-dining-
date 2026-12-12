@@ -195,3 +195,30 @@ export interface ReportsData {
   categorySales: { category: string; total_qty: number; paid_revenue: number }[];
   tableSales: { table_name: string; order_count: number; paid_revenue: number }[];
 }
+
+export interface SalesAiInsights {
+  generatedAt: string;
+  model: string;
+  executiveReview: string;
+  salesPrediction: {
+    horizonLabel: string;
+    projectedRevenueMin: number;
+    projectedRevenueMax: number;
+    projectedOrders: number;
+    confidenceLevel: 'Low' | 'Medium' | 'High';
+    expectedPeakNote: string;
+    forecastBasis: string;
+  };
+  keyInsights: {
+    title: string;
+    detail: string;
+    tone: 'positive' | 'warning' | 'opportunity';
+  }[];
+  menuActions: {
+    target: string;
+    recommendation: string;
+    expectedImpact: string;
+  }[];
+  nextSteps: string[];
+  questionAnswer: string;
+}
