@@ -40,13 +40,21 @@ router.get('/setup-status', async (_req, res) => {
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String((err as { message?: string })?.message || '');
-    if (msg.toLowerCase().includes('permission denied')) {
+    const lowerMsg = msg.toLowerCase();
+    if (lowerMsg.includes('permission denied')) {
       res.json({
         needsSetup: false,
         hasEnvPasscode,
         tempAuthBypass: false,
         realtime: !process.env.VERCEL,
         dbSetupRequired: true,
+      });
+      return;
+    }
+    if (lowerMsg.includes('unregistered api key') || lowerMsg.includes('invalid api key')) {
+      res.status(503).json({
+        error:
+          'Supabase Secret Key in this workspace is outdated. Paste your current SUPABASE_SECRET_KEY from Supabase → Settings → API Keys.',
       });
       return;
     }

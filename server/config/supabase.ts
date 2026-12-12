@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 let client: SupabaseClient | null = null;
+let clientSignature = '';
 let seedPromise: Promise<void> | null = null;
 
 export const UPLOADS_DIR = path.resolve(process.cwd(), 'data', 'uploads');
@@ -51,7 +52,6 @@ function readLocalEnvFallback(): Record<string, string> {
 }
 
 export function getSupabase(): SupabaseClient {
-  if (client) return client;
   const localEnv = readLocalEnvFallback();
 
   const url =
@@ -70,6 +70,13 @@ export function getSupabase(): SupabaseClient {
     throw new Error('A valid SUPABASE_URL (https://...) and SUPABASE_SECRET_KEY are required.');
   }
 
+  const nextSignature = `${url}::${key}`;
+  if (client && clientSignature === nextSignature) {
+    return client;
+  }
+
+  clientSignature = nextSignature;
+  seedPromise = null;
   client = createClient(url, key, {
     auth: {
       persistSession: false,

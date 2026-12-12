@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
-  ArrowLeft,
+  ArrowRight,
   Clock,
   Globe,
   Minus,
@@ -12,6 +12,7 @@ import {
   ShoppingBag,
   Sparkles,
   Trash2,
+  UtensilsCrossed,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -35,67 +36,86 @@ interface CartLine {
   specialInstructions: string;
 }
 
+const QUICK_NOTES = {
+  en: ['Less spicy', 'Extra spicy', 'Less oil', 'Serve together', 'No onion/garlic'],
+  ta: ['காரம் குறைவு', 'அதிக காரம்', 'எண்ணெய் குறைவு', 'ஒன்றாக பரிமாறவும்'],
+} as const;
+
 const UI_COPY = {
   en: {
-    searchPlaceholder: 'Search dishes, ingredients...',
-    allCategories: 'All Dishes',
-    recommendedSection: 'Chef Highlights & Popular',
-    menuSection: 'Full Dining Menu',
-    unavailable: 'Currently Unavailable',
+    searchPlaceholder: 'Search biryani, dosa, starters...',
+    allCategories: 'All',
+    recommendedSection: 'Chef Specials & Popular',
+    menuSection: 'Menu',
+    unavailable: 'Sold Out',
     add: 'Add',
-    prepEst: 'min prep',
-    trayTitle: 'Your Table Tray',
-    emptyTray: 'Your tray is empty. Select dishes from the menu to start your order.',
-    itemNotesPlaceholder: 'Spice level or allergy note (optional)',
+    prepEst: 'min',
+    trayTitle: 'Your Order Tray',
+    emptyTray: 'Your tray is empty. Tap + Add on any dish to begin.',
+    itemNotesPlaceholder: 'Note for this dish (optional)',
     orderNotesLabel: 'Kitchen Note for Entire Order (Optional)',
-    orderNotesPlaceholder: 'e.g. Less oil, serve starters first...',
+    orderNotesPlaceholder: 'e.g. Less oil, bring starters first...',
+    quickNotesLabel: 'Quick requests:',
     subtotal: 'Subtotal',
     tax: 'GST / Tax',
     serviceCharge: 'Service Charge',
     grandTotal: 'Estimated Total',
     placeOrder: 'Send Order to Kitchen',
-    placing: 'Sending Order...',
-    reviewTray: 'View Tray',
+    placing: 'Sending to Kitchen...',
+    reviewTray: 'View Tray & Order',
     itemsCount: 'items',
+    itemCountSingle: 'item',
     popularTag: 'Popular',
     recommendedTag: 'Chef Pick',
+    trackOrder: 'Track Order',
+    clearTray: 'Clear',
+    estReadyPrefix: 'Est. kitchen prep:',
     queuedTitle: 'Orders Waiting to Sync',
-    queuedDesc: 'Connection was unstable. Saved on this device and will send to kitchen automatically once online.',
+    queuedDesc:
+      'Connection was unstable. Saved on this device and will send to kitchen automatically once online.',
     queuedSyncing: 'Syncing orders...',
     syncNow: 'Sync Now',
     discard: 'Discard',
-    savedLocallyToast: 'Network unstable — order saved locally and will sync automatically when connected.',
+    savedLocallyToast:
+      'Network unstable — order saved locally and will sync automatically when connected.',
     syncedToastPrefix: 'Synced to kitchen:',
   },
   ta: {
     searchPlaceholder: 'உணவுகளைத் தேடுங்கள்...',
-    allCategories: 'அனைத்து உணவுகள்',
-    recommendedSection: 'சிறப்பு & பிரபலமான உணவுகள்',
-    menuSection: 'முழு உணவுப் பட்டியல்',
+    allCategories: 'அனைத்தும்',
+    recommendedSection: 'சிறப்பு & பிரபலமானவை',
+    menuSection: 'உணவுப் பட்டியல்',
     unavailable: 'தற்போது இல்லை',
     add: 'சேர்',
-    prepEst: 'நிமிடம்',
+    prepEst: 'நிமி',
     trayTitle: 'உங்கள் ஆர்டர் தட்டு',
-    emptyTray: 'உங்கள் தட்டு காலியாக உள்ளது. மெனுவிலிருந்து உணவுகளைத் தேர்ந்தெடுக்கவும்.',
-    itemNotesPlaceholder: 'காரம் / குறிப்பு (விருப்பம்)',
+    emptyTray: 'உங்கள் தட்டு காலியாக உள்ளது. உணவுகளைத் தேர்ந்தெடுக்கவும்.',
+    itemNotesPlaceholder: 'இந்த உணவிற்கான குறிப்பு (விருப்பம்)',
     orderNotesLabel: 'சமையலறைக்கான சிறப்புக் குறிப்பு',
     orderNotesPlaceholder: 'எ.கா. காரம் குறைவாக, முதலில் ஸ்டார்ட்டர்...',
+    quickNotesLabel: 'விரைவு குறிப்புகள்:',
     subtotal: 'மொத்த தொகை',
     tax: 'வரி (GST)',
     serviceCharge: 'சேவை கட்டணம்',
-    grandTotal: 'இறுதி தொகை',
-    placeOrder: 'ஆர்டரை சமர்ப்பிக்கவும்',
+    grandTotal: 'மதிப்பிடப்பட்ட மொத்தம்',
+    placeOrder: 'சமையலறைக்கு அனுப்புக',
     placing: 'அனுப்புகிறது...',
-    reviewTray: 'தட்டைப் பார்',
+    reviewTray: 'ஆர்டரைப் பார்',
     itemsCount: 'உணவுகள்',
+    itemCountSingle: 'உணவு',
     popularTag: 'பிரபலம்',
     recommendedTag: 'சிறப்பு',
+    trackOrder: 'ஆர்டர் நிலை',
+    clearTray: 'அழி',
+    estReadyPrefix: 'மதிப்பிடப்பட்ட நேரம்:',
     queuedTitle: 'ஒத்திசைக்கக் காத்திருக்கும் ஆர்டர்கள்',
-    queuedDesc: 'இணைய இணைப்பு நிலையற்றதாக உள்ளது. இணைப்பு திரும்பியதும் தானாக சமையலறைக்கு அனுப்பப்படும்.',
+    queuedDesc:
+      'இணைய இணைப்பு நிலையற்றதாக உள்ளது. இணைப்பு திரும்பியதும் தானாக சமையலறைக்கு அனுப்பப்படும்.',
     queuedSyncing: 'ஆர்டர்கள் அனுப்பப்படுகின்றன...',
     syncNow: 'இப்போது அனுப்பு',
     discard: 'நீக்கு',
-    savedLocallyToast: 'இணையம் நிலையற்றது — ஆர்டர் சேமிக்கப்பட்டது, இணைப்பு திரும்பியதும் தானாக அனுப்பப்படும்.',
+    savedLocallyToast:
+      'இணையம் நிலையற்றது — ஆர்டர் சேமிக்கப்பட்டது, இணைப்பு திரும்பியதும் தானாக அனுப்பப்படும்.',
     syncedToastPrefix: 'சமையலறைக்கு அனுப்பப்பட்டது:',
   },
 } as const;
@@ -118,41 +138,42 @@ export default function CustomerMenuPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [items, setItems] = useState<MenuItem[]>([]);
 
-  const [lang, setLang] = useState<Language>('en');
+  const [lang, setLang] = useState<Language>(() => {
+    try {
+      const saved = localStorage.getItem('kaveri_lang');
+      return saved === 'ta' ? 'ta' : 'en';
+    } catch {
+      return 'en';
+    }
+  });
   const [activeCategory, setActiveCategory] = useState<number | 'all'>('all');
   const [search, setSearch] = useState('');
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [cart, setCart] = useState<CartLine[]>([]);
   const [orderNotes, setOrderNotes] = useState('');
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [clientRequestId, setClientRequestId] = useState(() =>
-    typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `req_${Date.now()}`
-  );
+  const [pendingOrders, setPendingOrders] = useState<QueuedOrder[]>([]);
+  const [syncingQueue, setSyncingQueue] = useState(false);
+  const [lastSyncedToken, setLastSyncedToken] = useState<string | null>(null);
+  const syncLockRef = useRef(false);
 
-  // Temporary cart & resilient offline order queue scoped strictly to this scanned table ID
-  const queueScopeKey = tableId.toUpperCase();
+  const queueScopeKey = tableId.trim() || 'default';
   const canonicalTableKey = table?.table_code || table?.uniqueId || queueScopeKey;
   const cartStorageKey = `kaveri_cart_${queueScopeKey}`;
   const menuCacheKey = `kaveri_menu_cache_${queueScopeKey}`;
 
-  const [pendingOrders, setPendingOrders] = useState<QueuedOrder[]>(() => readQueuedOrders(queueScopeKey));
-  const [syncingQueue, setSyncingQueue] = useState(false);
-  const [lastSyncedToken, setLastSyncedToken] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(`kaveri_last_track_${queueScopeKey}`);
-    } catch {
-      return null;
-    }
+  const [clientRequestId, setClientRequestId] = useState<string>(() => {
+    if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+    return `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   });
-  const syncLockRef = useRef(false);
 
-  const [cart, setCart] = useState<CartLine[]>(() => {
+  useEffect(() => {
     try {
-      const saved = localStorage.getItem(cartStorageKey);
-      return saved ? (JSON.parse(saved) as CartLine[]) : [];
+      localStorage.setItem('kaveri_lang', lang);
     } catch {
-      return [];
+      // ignore
     }
-  });
+  }, [lang]);
 
   useEffect(() => {
     setPendingOrders(readQueuedOrders(queueScopeKey));
@@ -190,10 +211,10 @@ export default function CustomerMenuPage() {
         setSettings(data.settings);
         setCategories(data.categories);
         setItems(data.items.filter((i) => i.is_available === 1));
-        if (data.settings?.default_language === 'ta') {
-          setLang('ta');
-        }
         try {
+          if (!localStorage.getItem('kaveri_lang') && data.settings?.default_language === 'ta') {
+            setLang('ta');
+          }
           localStorage.setItem(menuCacheKey, JSON.stringify(data));
         } catch {
           // ignore storage errors
@@ -201,7 +222,6 @@ export default function CustomerMenuPage() {
       })
       .catch((err) => {
         if (!active) return;
-        // Only use cached menu snapshot on network/5xx errors, never on 403/404 invalid QR responses
         const isAuthOrNotFound = err instanceof ApiError && (err.status === 403 || err.status === 404);
         if (!isAuthOrNotFound) {
           try {
@@ -255,6 +275,14 @@ export default function CustomerMenuPage() {
     return map;
   }, [cart]);
 
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const item of items) {
+      counts.set(item.category_id, (counts.get(item.category_id) || 0) + 1);
+    }
+    return counts;
+  }, [items]);
+
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
@@ -277,11 +305,15 @@ export default function CustomerMenuPage() {
   const traySummary = useMemo(() => {
     let totalCount = 0;
     let subtotal = 0;
+    let maxPrepMins = 0;
     for (const line of cart) {
       const dish = itemMap.get(line.menuItemId);
       if (!dish) continue;
       totalCount += line.quantity;
       subtotal += dish.price * line.quantity;
+      if (dish.prep_duration_mins > maxPrepMins) {
+        maxPrepMins = dish.prep_duration_mins;
+      }
     }
     subtotal = Math.round(subtotal * 100) / 100;
     const taxPercent = settings?.tax_percent ?? 5;
@@ -289,7 +321,16 @@ export default function CustomerMenuPage() {
     const taxAmount = Math.round(((subtotal * taxPercent) / 100) * 100) / 100;
     const serviceChargeAmount = Math.round(((subtotal * scPercent) / 100) * 100) / 100;
     const grandTotal = Math.round((subtotal + taxAmount + serviceChargeAmount) * 100) / 100;
-    return { totalCount, subtotal, taxPercent, taxAmount, scPercent, serviceChargeAmount, grandTotal };
+    return {
+      totalCount,
+      subtotal,
+      taxPercent,
+      taxAmount,
+      scPercent,
+      serviceChargeAmount,
+      grandTotal,
+      maxPrepMins,
+    };
   }, [cart, itemMap, settings]);
 
   const addOne = (item: MenuItem) => {
@@ -321,6 +362,15 @@ export default function CustomerMenuPage() {
     setCart((prev) =>
       prev.map((c) => (c.menuItemId === menuItemId ? { ...c, specialInstructions: note } : c))
     );
+  };
+
+  const appendQuickNote = (noteText: string) => {
+    setOrderNotes((prev) => {
+      const trimmed = prev.trim();
+      if (!trimmed) return noteText;
+      if (trimmed.toLowerCase().includes(noteText.toLowerCase())) return prev;
+      return `${trimmed}, ${noteText}`;
+    });
   };
 
   const syncQueuedOrders = useCallback(
@@ -359,7 +409,6 @@ export default function CustomerMenuPage() {
     [queueScopeKey, canonicalTableKey, table, lang, showToast]
   );
 
-  // Sync automatically on mount/table load, network restore, tab focus, and retry interval while queue is non-empty
   useEffect(() => {
     if (table) {
       syncQueuedOrders();
@@ -481,7 +530,7 @@ export default function CustomerMenuPage() {
         <div className="h-14 bg-stone-200/70 rounded-xl animate-pulse" />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {[1, 2, 3, 4, 5, 6].map((n) => (
-            <div key={n} className="h-72 bg-stone-200/60 rounded-2xl animate-pulse" />
+            <div key={n} className="h-36 sm:h-64 bg-stone-200/60 rounded-2xl animate-pulse" />
           ))}
         </div>
       </div>
@@ -502,14 +551,6 @@ export default function CustomerMenuPage() {
           <p className="text-xs text-slate-500 pt-2 border-t border-slate-100">
             Please scan the active QR code on your dining table stand or ask your server for assistance.
           </p>
-          <button
-            type="button"
-            onClick={() => navigate(-1)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Go Back
-          </button>
         </div>
       </div>
     );
@@ -529,19 +570,11 @@ export default function CustomerMenuPage() {
   const resolvedTableCode = table.table_code || table.uniqueId || queueScopeKey;
 
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-slate-900 pb-24">
-      {/* Compact Sticky Top Header (<= 56px) */}
+    <div className="min-h-screen bg-[#FAF9F6] text-slate-900 pb-28">
+      {/* Compact Sticky Top Header */}
       <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-[#E6E2D8]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-3">
           <div className="min-w-0 flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => navigate(-1)}
-              aria-label="Go back"
-              className="w-9 h-9 rounded-lg border border-[#E6E2D8] bg-[#FAF9F6] flex items-center justify-center text-slate-700 hover:bg-stone-100 transition-colors shrink-0"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
             {settings?.logo_url ? (
               <img
                 src={settings.logo_url}
@@ -549,7 +582,11 @@ export default function CustomerMenuPage() {
                 referrerPolicy="no-referrer"
                 className="w-8 h-8 rounded-lg object-cover border border-[#E6E2D8] shrink-0"
               />
-            ) : null}
+            ) : (
+              <div className="w-8 h-8 rounded-lg bg-orange-700 text-white flex items-center justify-center shrink-0">
+                <UtensilsCrossed className="w-4 h-4" />
+              </div>
+            )}
             <div className="min-w-0">
               <p className="font-['Fraunces'] text-base sm:text-lg font-semibold text-slate-900 truncate">
                 {lang === 'ta' ? settings?.tamil_name : settings?.name}
@@ -557,16 +594,23 @@ export default function CustomerMenuPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <span className="text-xs sm:text-sm font-semibold text-orange-800 whitespace-nowrap">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <span className="px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 text-xs font-semibold text-orange-900 whitespace-nowrap">
               {table.name}
             </span>
-            <span className="hidden sm:inline font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
-              {resolvedTableCode}
-            </span>
-            <span aria-hidden="true" className="text-stone-300">
-              ·
-            </span>
+
+            {lastTrackedToken ? (
+              <Link
+                to={`/track/${lastTrackedToken}`}
+                state={{ qrToken: resolvedTableCode, tableId: resolvedTableCode }}
+                className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 transition-colors whitespace-nowrap"
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span className="hidden xs:inline">{copy.trackOrder}</span>
+                <span className="xs:hidden">Track</span>
+              </Link>
+            ) : null}
+
             <button
               type="button"
               onClick={() => setLang((l) => (l === 'en' ? 'ta' : 'en'))}
@@ -580,42 +624,98 @@ export default function CustomerMenuPage() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 space-y-7">
-        {/* Menu Context & Search Bar */}
-        <section className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <p className="text-xs text-slate-600">
-              <span className="font-semibold text-orange-800">{table.name}</span>{' '}
-              <span className="font-mono text-slate-500">({resolvedTableCode})</span> ·{' '}
-              {lang === 'ta' ? 'தற்போது கிடைக்கும் உணவுகள்' : 'Available Dishes Only'} · {settings?.opening_hours}
-            </p>
-            <h1 className="font-['Fraunces'] text-2xl sm:text-3xl font-semibold text-slate-950 mt-0.5">
-              {lang === 'ta' ? 'சமையலறையிலிருந்து சுடச்சுட' : 'Fresh from our South Indian kitchen'}
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-3 w-full md:w-auto">
-            {lastTrackedToken ? (
-              <Link
-                to={`/track/${lastTrackedToken}`}
-                state={{ qrToken: resolvedTableCode, tableId: resolvedTableCode }}
-                className="min-h-[44px] px-4 py-2 rounded-xl border border-orange-300 bg-orange-50 text-orange-900 text-xs font-medium inline-flex items-center whitespace-nowrap shrink-0 hover:bg-orange-100 transition-colors"
-              >
-                Track Active Order
-              </Link>
-            ) : null}
-            <div className="relative flex-1 md:w-72">
+      {/* Sticky Category & Search Strip for effortless browsing */}
+      <div className="sticky top-14 z-20 bg-[#FAF9F6]/95 backdrop-blur-md border-b border-[#E6E2D8]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="relative flex-1 sm:max-w-sm">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={copy.searchPlaceholder}
-                className="w-full min-h-[44px] pl-10 pr-4 py-2 rounded-xl border border-[#DED8CC] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-600"
+                className="w-full min-h-[40px] pl-10 pr-9 py-1.5 rounded-xl border border-[#DED8CC] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-600"
               />
+              {search ? (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              ) : null}
             </div>
+
+            {settings?.opening_hours ? (
+              <p className="hidden sm:block text-xs text-slate-500 whitespace-nowrap">
+                {table.name} <span className="font-mono">({resolvedTableCode})</span> · {settings.opening_hours}
+              </p>
+            ) : null}
           </div>
-        </section>
+
+          <nav aria-label="Food categories" className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+            <button
+              type="button"
+              onClick={() => setActiveCategory('all')}
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                activeCategory === 'all'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-white border border-[#E6E2D8] text-slate-700 hover:bg-stone-50'
+              }`}
+            >
+              {copy.allCategories} ({items.length})
+            </button>
+            {categories.map((cat) => {
+              const count = categoryCounts.get(cat.id) || 0;
+              if (count === 0) return null;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setActiveCategory(cat.id)}
+                  className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    activeCategory === cat.id
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white border border-[#E6E2D8] text-slate-700 hover:bg-stone-50'
+                  }`}
+                >
+                  {lang === 'ta' ? cat.name_ta : cat.name_en} ({count})
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      </div>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 space-y-7">
+        {/* Active Order Quick Access Card */}
+        {lastTrackedToken ? (
+          <Link
+            to={`/track/${lastTrackedToken}`}
+            state={{ qrToken: resolvedTableCode, tableId: resolvedTableCode }}
+            className="flex items-center justify-between gap-3 rounded-2xl border border-orange-200 bg-orange-50/90 px-4 py-3 hover:bg-orange-100/80 transition-colors"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-orange-700 text-white flex items-center justify-center shrink-0">
+                <Clock className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+                  {lang === 'ta'
+                    ? 'உங்கள் முந்தைய ஆர்டரின் நிலையைப் பார்க்கவும்'
+                    : 'Your order is in progress — tap to view live kitchen status'}
+                </p>
+                <p className="text-[11px] text-orange-800">
+                  {lang === 'ta' ? 'மேலும் உணவுகள் சேர்க்க கீழே தேர்ந்தெடுக்கவும்' : 'You can also add more dishes below anytime'}
+                </p>
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 text-orange-800 shrink-0" />
+          </Link>
+        ) : null}
 
         {/* Queued Orders Pending Network Recovery */}
         {pendingOrders.length > 0 ? (
@@ -678,61 +778,35 @@ export default function CustomerMenuPage() {
           </section>
         ) : null}
 
-        {/* Category Filter Tabs */}
-        <nav aria-label="Food categories" className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-          <button
-            type="button"
-            onClick={() => setActiveCategory('all')}
-            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-              activeCategory === 'all'
-                ? 'bg-slate-900 text-white'
-                : 'bg-white border border-[#E6E2D8] text-slate-700 hover:bg-stone-50'
-            }`}
-          >
-            {copy.allCategories}
-          </button>
-          {categories.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => setActiveCategory(cat.id)}
-              className={`min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                activeCategory === cat.id
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-white border border-[#E6E2D8] text-slate-700 hover:bg-stone-50'
-              }`}
-            >
-              {lang === 'ta' ? cat.name_ta : cat.name_en}
-            </button>
-          ))}
-        </nav>
-
-        {/* Highlighted Popular & Recommended Strip (when viewing All without search) */}
+        {/* Highlighted Popular & Recommended Strip */}
         {activeCategory === 'all' && !search.trim() && highlightedItems.length > 0 ? (
           <section className="space-y-3">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-orange-700" />
               <h2 className="text-base font-semibold text-slate-900">{copy.recommendedSection}</h2>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="flex sm:grid sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-1">
               {highlightedItems.map((item) => {
                 const qty = cartQtyMap.get(item.id) || 0;
                 return (
                   <div
                     key={`hl-${item.id}`}
-                    className="rounded-2xl border border-[#E6E2D8] bg-white overflow-hidden flex flex-col justify-between"
+                    className="w-60 sm:w-auto shrink-0 rounded-2xl border border-[#E6E2D8] bg-white overflow-hidden flex flex-col justify-between"
                   >
-                    <div className="aspect-[4/3] bg-stone-100 overflow-hidden">
+                    <div className="aspect-[4/3] bg-stone-100 overflow-hidden relative">
                       <DishImage src={item.image_url} alt={item.name_en} />
+                      <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-white/95 text-[11px] font-semibold text-orange-800 shadow-xs">
+                        {item.is_recommended ? copy.recommendedTag : copy.popularTag}
+                      </span>
                     </div>
-                    <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                    <div className="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
                       <div>
-                        <p className="text-xs text-orange-700 font-medium">
-                          {item.is_recommended ? copy.recommendedTag : copy.popularTag} · ~{item.prep_duration_mins} {copy.prepEst}
-                        </p>
-                        <h3 className="text-sm font-semibold text-slate-900 mt-1">
+                        <h3 className="text-sm font-semibold text-slate-900 leading-snug">
                           {lang === 'ta' ? item.name_ta : item.name_en}
                         </h3>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          ~{item.prep_duration_mins} {copy.prepEst}
+                        </p>
                       </div>
                       <div className="flex items-center justify-between pt-2 border-t border-[#F0ECE2]">
                         <span className="font-mono text-sm font-semibold text-slate-950 tabular-nums">
@@ -742,7 +816,7 @@ export default function CustomerMenuPage() {
                           <button
                             type="button"
                             onClick={() => addOne(item)}
-                            className="min-h-[40px] px-4 py-1.5 rounded-xl bg-orange-700 text-white text-xs font-medium hover:bg-orange-800 transition-colors"
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-orange-700 text-white text-xs font-semibold hover:bg-orange-800 transition-colors"
                           >
                             + {copy.add}
                           </button>
@@ -752,7 +826,7 @@ export default function CustomerMenuPage() {
                               type="button"
                               onClick={() => decrementOne(item.id)}
                               aria-label="Decrease quantity"
-                              className="w-8 h-8 flex items-center justify-center rounded-lg bg-white text-slate-800 hover:bg-stone-50"
+                              className="w-7 h-7 flex items-center justify-center rounded-lg bg-white text-slate-800 hover:bg-stone-50"
                             >
                               <Minus className="w-3.5 h-3.5" />
                             </button>
@@ -763,7 +837,7 @@ export default function CustomerMenuPage() {
                               type="button"
                               onClick={() => addOne(item)}
                               aria-label="Increase quantity"
-                              className="w-8 h-8 flex items-center justify-center rounded-lg bg-slate-900 text-white hover:bg-slate-800"
+                              className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-900 text-white hover:bg-slate-800"
                             >
                               <Plus className="w-3.5 h-3.5" />
                             </button>
@@ -778,21 +852,44 @@ export default function CustomerMenuPage() {
           </section>
         ) : null}
 
-        {/* Complete Menu Grid */}
-        <section className="space-y-4">
+        {/* Complete Menu Grid — Compact horizontal cards on phones, clean grid on tablets/desktop */}
+        <section className="space-y-3.5">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900">{copy.menuSection}</h2>
+            <h2 className="text-base font-semibold text-slate-900">
+              {activeCategory === 'all'
+                ? copy.menuSection
+                : (() => {
+                    const cat = categories.find((c) => c.id === activeCategory);
+                    return cat ? (lang === 'ta' ? cat.name_ta : cat.name_en) : copy.menuSection;
+                  })()}
+            </h2>
             <span className="text-xs font-mono text-slate-500 tabular-nums">
-              {filteredItems.length} dishes
+              {filteredItems.length} {filteredItems.length === 1 ? 'dish' : 'dishes'}
             </span>
           </div>
 
           {filteredItems.length === 0 ? (
-            <div className="rounded-2xl border border-[#E6E2D8] bg-white p-10 text-center text-sm text-slate-500">
-              No dishes match your search or category filter.
+            <div className="rounded-2xl border border-[#E6E2D8] bg-white p-10 text-center space-y-3">
+              <p className="text-sm text-slate-500">
+                {lang === 'ta'
+                  ? 'தேடிய உணவுகள் எதுவும் இல்லை.'
+                  : 'No dishes match your search or category filter.'}
+              </p>
+              {(search || activeCategory !== 'all') ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setActiveCategory('all');
+                  }}
+                  className="px-4 py-2 rounded-xl border border-[#DED8CC] text-xs font-semibold text-slate-800 hover:bg-stone-50"
+                >
+                  {lang === 'ta' ? 'அனைத்து உணவுகளையும் காட்டு' : 'Show All Dishes'}
+                </button>
+              ) : null}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-5">
               {filteredItems.map((item) => {
                 const qty = cartQtyMap.get(item.id) || 0;
                 const available = item.is_available === 1;
@@ -801,43 +898,43 @@ export default function CustomerMenuPage() {
                 return (
                   <article
                     key={item.id}
-                    className={`rounded-2xl border border-[#E6E2D8] bg-white overflow-hidden flex flex-col justify-between transition-shadow hover:shadow-sm ${
-                      !available ? 'opacity-65' : ''
-                    }`}
+                    className={`rounded-2xl border bg-white overflow-hidden flex flex-row sm:flex-col justify-between transition-shadow hover:shadow-sm ${
+                      qty > 0 ? 'border-orange-300 ring-1 ring-orange-200/70' : 'border-[#E6E2D8]'
+                    } ${!available ? 'opacity-65' : ''}`}
                   >
-                    <div className="aspect-[4/3] bg-stone-100 overflow-hidden">
+                    {/* Dish Photo: side thumbnail on mobile, full aspect card on larger screens */}
+                    <div className="w-28 sm:w-full aspect-square sm:aspect-[4/3] bg-stone-100 overflow-hidden shrink-0">
                       <DishImage src={item.image_url} alt={item.name_en} />
                     </div>
 
-                    <div className="p-5 flex-1 flex flex-col justify-between gap-4">
-                      <div className="space-y-1.5">
-                        <div className="flex items-center gap-2 text-xs text-slate-500">
-                          <span>{cat ? (lang === 'ta' ? cat.name_ta : cat.name_en) : ''}</span>
+                    <div className="p-3.5 sm:p-5 flex-1 flex flex-col justify-between gap-2.5 min-w-0">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                          <span className="truncate">{cat ? (lang === 'ta' ? cat.name_ta : cat.name_en) : ''}</span>
                           <span aria-hidden="true">·</span>
-                          <span className="inline-flex items-center gap-1 tabular-nums">
+                          <span className="inline-flex items-center gap-0.5 tabular-nums whitespace-nowrap">
                             <Clock className="w-3 h-3" />~{item.prep_duration_mins} {copy.prepEst}
                           </span>
                           {item.is_popular ? (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-orange-700 font-medium">{copy.popularTag}</span>
-                            </>
+                            <span className="text-orange-700 font-semibold">· {copy.popularTag}</span>
                           ) : null}
                         </div>
 
-                        <h3 className="font-['Fraunces'] text-lg font-semibold text-slate-950 leading-snug">
+                        <h3 className="font-['Fraunces'] text-base sm:text-lg font-semibold text-slate-950 leading-snug">
                           {lang === 'ta' ? item.name_ta : item.name_en}
                         </h3>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-slate-500 truncate">
                           {lang === 'ta' ? item.name_en : item.name_ta}
                         </p>
-                        <p className="text-sm text-slate-600 line-clamp-2 leading-relaxed">
-                          {lang === 'ta' ? item.description_ta : item.description_en}
-                        </p>
+                        {(lang === 'ta' ? item.description_ta : item.description_en) ? (
+                          <p className="hidden sm:block text-xs text-slate-600 line-clamp-2 leading-relaxed pt-0.5">
+                            {lang === 'ta' ? item.description_ta : item.description_en}
+                          </p>
+                        ) : null}
                       </div>
 
-                      <div className="flex items-center justify-between pt-3 border-t border-[#F0ECE2]">
-                        <span className="font-mono text-base font-semibold text-slate-950 tabular-nums">
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#F0ECE2]">
+                        <span className="font-mono text-sm sm:text-base font-bold text-slate-950 tabular-nums">
                           {formatINR(item.price)}
                         </span>
 
@@ -847,30 +944,30 @@ export default function CustomerMenuPage() {
                           <button
                             type="button"
                             onClick={() => addOne(item)}
-                            className="min-h-[44px] px-5 py-2 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-orange-700 transition-colors"
+                            className="min-h-[38px] sm:min-h-[42px] px-4 py-1.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-semibold hover:bg-orange-700 transition-colors"
                           >
                             + {copy.add}
                           </button>
                         ) : (
-                          <div className="flex items-center gap-1.5 bg-[#FAF9F6] border border-[#E6E2D8] rounded-xl p-1">
+                          <div className="flex items-center gap-1 bg-[#FAF9F6] border border-orange-200 rounded-xl p-1">
                             <button
                               type="button"
                               onClick={() => decrementOne(item.id)}
                               aria-label="Decrease quantity"
-                              className="w-9 h-9 flex items-center justify-center rounded-lg bg-white text-slate-800 hover:bg-stone-100"
+                              className="w-8 h-8 flex items-center justify-center rounded-lg bg-white text-slate-800 hover:bg-stone-100"
                             >
-                              <Minus className="w-4 h-4" />
+                              <Minus className="w-3.5 h-3.5" />
                             </button>
-                            <span className="w-7 text-center font-mono text-sm font-semibold tabular-nums">
+                            <span className="w-6 text-center font-mono text-xs sm:text-sm font-bold tabular-nums text-slate-950">
                               {qty}
                             </span>
                             <button
                               type="button"
                               onClick={() => addOne(item)}
                               aria-label="Increase quantity"
-                              className="w-9 h-9 flex items-center justify-center rounded-lg bg-orange-700 text-white hover:bg-orange-800"
+                              className="w-8 h-8 flex items-center justify-center rounded-lg bg-orange-700 text-white hover:bg-orange-800"
                             >
-                              <Plus className="w-4 h-4" />
+                              <Plus className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         )}
@@ -884,22 +981,30 @@ export default function CustomerMenuPage() {
         </section>
       </main>
 
-      {/* Sticky Bottom Thumb-Zone Tray Bar (<= 15% mobile height) */}
+      {/* Sticky Bottom Thumb-Zone Tray Bar */}
       {traySummary.totalCount > 0 ? (
-        <div className="fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E6E2D8] px-4 py-3">
+        <div className="fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E6E2D8] px-4 py-3 shadow-lg">
           <div className="max-w-3xl mx-auto flex items-center justify-between gap-4">
             <div className="min-w-0">
-              <p className="text-xs text-slate-500 tabular-nums">
-                {traySummary.totalCount} {copy.itemsCount} · {table.name} ({resolvedTableCode})
+              <p className="text-xs text-slate-600 tabular-nums">
+                <strong className="text-slate-900">
+                  {traySummary.totalCount}{' '}
+                  {traySummary.totalCount === 1 ? copy.itemCountSingle : copy.itemsCount}
+                </strong>{' '}
+                · {table.name}
+                {traySummary.maxPrepMins > 0 ? ` · ~${traySummary.maxPrepMins} ${copy.prepEst}` : ''}
               </p>
-              <p className="font-mono text-base font-semibold text-slate-950 tabular-nums">
-                {formatINR(traySummary.subtotal)} <span className="text-xs font-sans font-normal text-slate-500">+ tax</span>
+              <p className="font-mono text-base font-bold text-slate-950 tabular-nums">
+                {formatINR(traySummary.grandTotal)}{' '}
+                <span className="text-[11px] font-sans font-normal text-slate-500">
+                  ({lang === 'ta' ? 'வரி உட்பட' : 'incl. tax'})
+                </span>
               </p>
             </div>
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
-              className="min-h-[44px] px-6 py-2.5 rounded-xl bg-orange-700 text-white text-sm font-medium inline-flex items-center gap-2 hover:bg-orange-800 transition-colors whitespace-nowrap shrink-0"
+              className="min-h-[46px] px-5 sm:px-6 py-2.5 rounded-xl bg-orange-700 text-white text-sm font-semibold inline-flex items-center gap-2 hover:bg-orange-800 transition-colors whitespace-nowrap shrink-0"
             >
               <ShoppingBag className="w-4 h-4" />
               {copy.reviewTray}
@@ -912,23 +1017,39 @@ export default function CustomerMenuPage() {
       {drawerOpen ? (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm">
           <div className="w-full max-w-md bg-white h-full flex flex-col justify-between shadow-2xl">
-            <div className="px-6 py-4 border-b border-[#E6E2D8] flex items-center justify-between">
+            <div className="px-6 py-4 border-b border-[#E6E2D8] flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-['Fraunces'] text-xl font-semibold text-slate-900">
                   {copy.trayTitle}
                 </h2>
                 <p className="text-xs text-slate-500">
-                  {table.name} ({resolvedTableCode}) · {lang === 'ta' ? 'உங்கள் ஆர்டர் சுருக்கம்' : 'Ready to send to kitchen'}
+                  {table.name} ({resolvedTableCode}) ·{' '}
+                  {traySummary.maxPrepMins > 0
+                    ? `${copy.estReadyPrefix} ~${traySummary.maxPrepMins} min`
+                    : lang === 'ta'
+                      ? 'சமையலறைக்கு அனுப்ப தயார்'
+                      : 'Ready to send to kitchen'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(false)}
-                aria-label="Close tray"
-                className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:bg-stone-100"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                {cart.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setCart([])}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-red-700 hover:bg-red-50"
+                  >
+                    {copy.clearTray}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(false)}
+                  aria-label="Close tray"
+                  className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:bg-stone-100"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
@@ -949,7 +1070,7 @@ export default function CustomerMenuPage() {
                               </p>
                               <p className="font-mono text-xs text-slate-500 tabular-nums mt-0.5">
                                 {formatINR(dish.price)} × {line.quantity} ={' '}
-                                <span className="text-slate-900 font-medium">
+                                <span className="text-slate-900 font-semibold">
                                   {formatINR(dish.price * line.quantity)}
                                 </span>
                               </p>
@@ -994,10 +1115,23 @@ export default function CustomerMenuPage() {
                     })}
                   </div>
 
-                  <div className="pt-2">
-                    <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <div className="pt-2 space-y-2">
+                    <label className="block text-xs font-medium text-slate-700">
                       {copy.orderNotesLabel}
                     </label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-slate-500 mr-1">{copy.quickNotesLabel}</span>
+                      {QUICK_NOTES[lang].map((chip) => (
+                        <button
+                          key={chip}
+                          type="button"
+                          onClick={() => appendQuickNote(chip)}
+                          className="px-2.5 py-1 rounded-lg border border-[#DED8CC] bg-[#FAF9F6] text-[11px] font-medium text-slate-700 hover:bg-orange-50 hover:border-orange-300"
+                        >
+                          + {chip}
+                        </button>
+                      ))}
+                    </div>
                     <textarea
                       rows={2}
                       value={orderNotes}
@@ -1023,13 +1157,17 @@ export default function CustomerMenuPage() {
                     </span>
                     <span className="font-mono tabular-nums">{formatINR(traySummary.taxAmount)}</span>
                   </div>
-                  <div className="flex justify-between text-slate-600">
-                    <span>
-                      {copy.serviceCharge} ({traySummary.scPercent}%)
-                    </span>
-                    <span className="font-mono tabular-nums">{formatINR(traySummary.serviceChargeAmount)}</span>
-                  </div>
-                  <div className="flex justify-between text-base font-semibold text-slate-950 pt-2 border-t border-[#E6E2D8]">
+                  {traySummary.scPercent > 0 ? (
+                    <div className="flex justify-between text-slate-600">
+                      <span>
+                        {copy.serviceCharge} ({traySummary.scPercent}%)
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        {formatINR(traySummary.serviceChargeAmount)}
+                      </span>
+                    </div>
+                  ) : null}
+                  <div className="flex justify-between text-base font-bold text-slate-950 pt-2 border-t border-[#E6E2D8]">
                     <span>{copy.grandTotal}</span>
                     <span className="font-mono tabular-nums">{formatINR(traySummary.grandTotal)}</span>
                   </div>
@@ -1041,7 +1179,9 @@ export default function CustomerMenuPage() {
                   onClick={handlePlaceOrder}
                   className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-orange-700 text-white text-sm font-semibold hover:bg-orange-800 disabled:opacity-50 transition-colors"
                 >
-                  {submitting ? copy.placing : copy.placeOrder}
+                  {submitting
+                    ? copy.placing
+                    : `${copy.placeOrder} · ${formatINR(traySummary.grandTotal)}`}
                 </button>
               </div>
             ) : null}

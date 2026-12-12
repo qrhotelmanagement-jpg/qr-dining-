@@ -40,14 +40,21 @@ export function createApp() {
       next();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Database initialization failed.';
-      const isPermDenied = msg.toLowerCase().includes('permission denied');
-      if (!isPermDenied) {
+      const lowerMsg = msg.toLowerCase();
+      const isPermDenied = lowerMsg.includes('permission denied');
+      const isInvalidKey =
+        lowerMsg.includes('unregistered api key') || lowerMsg.includes('invalid api key');
+      if (!isPermDenied && !isInvalidKey) {
         console.error('Supabase initialization error:', err);
+      } else if (isInvalidKey) {
+        console.warn('Supabase API key rejected (likely rotated). Update SUPABASE_SECRET_KEY.');
       }
-      res.status(isPermDenied ? 503 : 500).json({
+      res.status(isPermDenied || isInvalidKey ? 503 : 500).json({
         error: isPermDenied
           ? 'Supabase permissions required: run GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role in Supabase SQL Editor.'
-          : msg,
+          : isInvalidKey
+            ? 'Supabase Secret Key is invalid or rotated. Update SUPABASE_SECRET_KEY with your current key from Supabase → Settings → API Keys.'
+            : msg,
       });
     }
   });
