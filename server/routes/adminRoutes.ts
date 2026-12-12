@@ -957,13 +957,23 @@ const KITCHEN_STATUS_ORDER: Record<string, number> = {
 
 router.get('/kitchen/orders', async (_req, res) => {
   try {
-    const { data: rows, error } = await getSupabase()
-      .from('orders')
-      .select('*')
-      .in('overall_status', ['ACCEPTED', 'PREPARING', 'PARTIAL_READY', 'READY', 'COMPLETED'])
-      .order('created_at', { ascending: false })
-      .limit(100);
+    const sb = getSupabase();
+    const [{ data: rows, error }, { data: newRows, error: newErr }] = await Promise.all([
+      sb
+        .from('orders')
+        .select('*')
+        .in('overall_status', ['ACCEPTED', 'PREPARING', 'PARTIAL_READY', 'READY', 'COMPLETED'])
+        .order('created_at', { ascending: false })
+        .limit(100),
+      sb
+        .from('orders')
+        .select('*')
+        .eq('overall_status', 'NEW')
+        .order('created_at', { ascending: true })
+        .limit(50),
+    ]);
     if (error) throw error;
+    if (newErr) throw newErr;
 
     const sorted = (rows || []).sort((a, b) => {
       const rankDiff =
@@ -973,10 +983,145 @@ router.get('/kitchen/orders', async (_req, res) => {
       return String(b.created_at).localeCompare(String(a.created_at));
     });
 
-    const orders = await hydrateOrders(sorted as OrderRow[]);
-    res.json({ orders, serverNow: new Date().toISOString() });
+    const [orders, newOrders] = await Promise.all([
+      hydrateOrders(sorted as OrderRow[]),
+      hydrateOrders((newRows || []) as OrderRow[]),
+    ]);
+    res.json({ orders, newOrders, serverNow: new Date().toISOString() });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load kitchen queue.' });
+  }
+});
+
+const kitchenBulkSchema = z.object({
+  dish_status: z.enum(['Preparing', 'Ready', 'Served']),
+});
+
+router.patch('/kitchen/orders/:orderId/bulk', async (req, res) => {
+  const orderId = Number(req.params.orderId);
+  const parsed = kitchenBulkSchema.safeParse(req.body);
+  if (!Number.isInteger(orderId) || orderId <= 0 || !parsed.success) {
+    res.status(400).json({ error: 'Invalid bulk kitchen update request.' });
+    return;
+  }
+
+  try {
+    const sb = getSupabase();
+    const { data: order } = await sb
+      .from('orders')
+      .select('id, overall_status, table_id, prep_started_at, completed_at')
+      .eq('id', orderId)
+      .maybeSingle();
+
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    if (order.overall_status === 'NEW' || order.overall_status === 'REJECTED') {
+      res.status(409).json({ error: 'Order must be accepted before updating kitchen items.' });
+      return;
+    }
+
+    const { data: items, error: itemsErr } = await sb
+      .from('order_items')
+      .select('*')
+      .eq('order_id', orderId)
+      .order('id', { ascending: true });
+    if (itemsErr) throw itemsErr;
+
+    const targetStatus = parsed.data.dish_status;
+    const nowIso = new Date().toISOString();
+
+    for (const item of items || []) {
+      const cur = item.dish_status as DishStatus;
+      let shouldUpdate = false;
+      if (targetStatus === 'Preparing' && cur === 'Pending') shouldUpdate = true;
+      else if (targetStatus === 'Ready' && (cur === 'Pending' || cur === 'Preparing')) shouldUpdate = true;
+      else if (targetStatus === 'Served' && cur !== 'Served') shouldUpdate = true;
+
+      if (!shouldUpdate) continue;
+
+      const dur = Number(item.prep_duration_mins) || 15;
+      let prepStartedAt = (item.prep_started_at as string | null) || nowIso;
+      let estimatedReadyAt = item.estimated_ready_at as string | null;
+      let readyAt = item.ready_at as string | null;
+
+      if (targetStatus === 'Preparing') {
+        const baseStartMs = new Date(prepStartedAt).getTime();
+        estimatedReadyAt = new Date(baseStartMs + dur * 60000).toISOString();
+        readyAt = null;
+      } else {
+        if (!readyAt) readyAt = nowIso;
+        if (!estimatedReadyAt) estimatedReadyAt = nowIso;
+      }
+
+      let history: { status: string; at: string; durationMins?: number }[] = [];
+      try {
+        history = JSON.parse(item.status_history_json);
+      } catch {
+        history = [];
+      }
+      history.push({ status: targetStatus, at: nowIso, durationMins: dur });
+
+      const { error: uErr } = await sb
+        .from('order_items')
+        .update({
+          dish_status: targetStatus,
+          prep_started_at: prepStartedAt,
+          estimated_ready_at: estimatedReadyAt,
+          ready_at: readyAt,
+          status_history_json: JSON.stringify(history),
+        })
+        .eq('id', item.id);
+      if (uErr) throw uErr;
+    }
+
+    const { data: allItems, error: refetchErr } = await sb
+      .from('order_items')
+      .select('dish_status, prep_started_at, estimated_ready_at')
+      .eq('order_id', orderId);
+    if (refetchErr) throw refetchErr;
+
+    const itemsList = (allItems || []) as {
+      dish_status: string;
+      prep_started_at: string | null;
+      estimated_ready_at: string | null;
+    }[];
+
+    const newOverallStatus = deriveOverallStatus(itemsList, order.overall_status);
+    const orderPrepStartedAt =
+      order.prep_started_at ||
+      itemsList.map((i) => i.prep_started_at).filter(Boolean).sort()[0] ||
+      null;
+
+    const activeEstimates = itemsList
+      .filter((i) => i.dish_status === 'Preparing' && i.estimated_ready_at)
+      .map((i) => new Date(i.estimated_ready_at!).getTime());
+
+    const orderEstimatedReadyAt =
+      activeEstimates.length > 0 ? new Date(Math.max(...activeEstimates)).toISOString() : null;
+
+    const completedAt =
+      newOverallStatus === 'COMPLETED' ? order.completed_at || nowIso : order.completed_at;
+
+    const { error: orderUpdateErr } = await sb
+      .from('orders')
+      .update({
+        overall_status: newOverallStatus,
+        prep_started_at: orderPrepStartedAt,
+        estimated_ready_at: orderEstimatedReadyAt,
+        completed_at: completedAt,
+        updated_at: nowIso,
+      })
+      .eq('id', orderId);
+    if (orderUpdateErr) throw orderUpdateErr;
+
+    const updatedOrder = (await hydrateOrder(orderId))!;
+    broadcastOrderUpdate(updatedOrder, 'order:updated');
+    broadcastTableUpdate(updatedOrder.table_id);
+    res.json({ order: updatedOrder });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update order dishes.' });
   }
 });
 
