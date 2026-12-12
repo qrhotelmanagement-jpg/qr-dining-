@@ -23,6 +23,7 @@ import {
   broadcastOrderUpdate,
   broadcastPaymentUpdate,
   broadcastTableUpdate,
+  getIO,
 } from '../sockets/index.ts';
 
 const router = Router();
@@ -430,6 +431,94 @@ router.post('/tables/:id/regenerate-qr', async (req, res) => {
   }
 });
 
+router.post('/tables/:id/clear', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Invalid table ID.' });
+    return;
+  }
+
+  try {
+    const sb = getSupabase();
+    const { data: existing } = await sb
+      .from('tables')
+      .select('id, name')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (!existing) {
+      res.status(404).json({ error: 'Table not found.' });
+      return;
+    }
+
+    const { data: openOrders, error: fetchErr } = await sb
+      .from('orders')
+      .select('id, overall_status, payment_status, completed_at')
+      .eq('table_id', id)
+      .neq('overall_status', 'REJECTED');
+
+    if (fetchErr) throw fetchErr;
+
+    const nowIso = new Date().toISOString();
+    const ordersToProcess = (openOrders || []).filter(
+      (o) => o.overall_status !== 'COMPLETED' || o.payment_status === 'Pending'
+    );
+
+    const unpaidIds = ordersToProcess
+      .filter((o) => o.payment_status !== 'Paid' && o.payment_status !== 'Refunded')
+      .map((o) => Number(o.id));
+
+    const paidUncompletedIds = ordersToProcess
+      .filter((o) => o.payment_status === 'Paid' && o.overall_status !== 'COMPLETED')
+      .map((o) => Number(o.id));
+
+    if (unpaidIds.length > 0) {
+      const { error: unpaidErr } = await sb
+        .from('orders')
+        .update({
+          overall_status: 'REJECTED',
+          rejection_reason: 'Table cleared by staff',
+          updated_at: nowIso,
+        })
+        .in('id', unpaidIds);
+      if (unpaidErr) throw unpaidErr;
+    }
+
+    if (paidUncompletedIds.length > 0) {
+      const { error: paidErr } = await sb
+        .from('orders')
+        .update({
+          overall_status: 'COMPLETED',
+          completed_at: nowIso,
+          updated_at: nowIso,
+        })
+        .in('id', paidUncompletedIds);
+      if (paidErr) throw paidErr;
+    }
+
+    const updatedIds = [...unpaidIds, ...paidUncompletedIds];
+    if (updatedIds.length > 0) {
+      const { data: updatedRows } = await sb
+        .from('orders')
+        .select('*')
+        .in('id', updatedIds);
+      const hydrated = await hydrateOrders((updatedRows || []) as OrderRow[]);
+      for (const ord of hydrated) {
+        broadcastOrderUpdate(ord, 'order:updated');
+      }
+    }
+
+    broadcastTableUpdate(id);
+    res.json({
+      ok: true,
+      clearedCount: updatedIds.length,
+      tableName: existing.name,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to clear table.' });
+  }
+});
+
 router.delete('/tables/:id', async (req, res) => {
   const id = Number(req.params.id);
   try {
@@ -694,6 +783,42 @@ router.patch('/menu/:id', async (req, res) => {
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update menu item.' });
+  }
+});
+
+router.delete('/menu/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Invalid menu item ID.' });
+    return;
+  }
+
+  try {
+    const sb = getSupabase();
+    const { data: existing } = await sb
+      .from('menu_items')
+      .select('id, name_en')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (!existing) {
+      res.status(404).json({ error: 'Menu item not found.' });
+      return;
+    }
+
+    // Preserve historical order_items snapshots before deleting menu item
+    const { error: unlinkErr } = await sb
+      .from('order_items')
+      .update({ menu_item_id: null })
+      .eq('menu_item_id', id);
+    if (unlinkErr) throw unlinkErr;
+
+    const { error: delErr } = await sb.from('menu_items').delete().eq('id', id);
+    if (delErr) throw delErr;
+
+    res.json({ deleted: true, name: existing.name_en });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to delete menu item.' });
   }
 });
 
@@ -1548,17 +1673,17 @@ router.get('/settings', async (_req, res) => {
 const settingsSchema = z.object({
   name: z.string().trim().min(2).max(120),
   tamil_name: z.string().trim().min(1).max(120),
-  logo_url: z.string().max(2_000_000).optional().default(''),
+  logo_url: z.string().max(2_000_000).nullish().transform((v) => v ?? ''),
   address: z.string().trim().min(2).max(240),
   phone: z.string().trim().min(4).max(40),
-  email: z.string().trim().max(120).optional().default(''),
+  email: z.string().trim().max(120).nullish().transform((v) => v ?? ''),
   tax_percent: z.number().min(0).max(50),
   service_charge_percent: z.number().min(0).max(30),
-  upi_id: z.string().trim().max(120).optional().default(''),
-  upi_qr_url: z.string().max(2_000_000).optional().default(''),
-  invoice_footer: z.string().trim().max(300).optional().default(''),
+  upi_id: z.string().trim().max(120).nullish().transform((v) => v ?? ''),
+  upi_qr_url: z.string().max(2_000_000).nullish().transform((v) => v ?? ''),
+  invoice_footer: z.string().trim().max(300).nullish().transform((v) => v ?? ''),
   default_language: z.enum(['en', 'ta']),
-  opening_hours: z.string().trim().max(120),
+  opening_hours: z.string().trim().max(120).nullish().transform((v) => v ?? ''),
 });
 
 router.patch('/settings', async (req, res) => {
@@ -1573,23 +1698,26 @@ router.patch('/settings', async (req, res) => {
     const sb = getSupabase();
     const { error } = await sb
       .from('restaurant_settings')
-      .update({
-        name: d.name,
-        tamil_name: d.tamil_name,
-        logo_url: d.logo_url,
-        address: d.address,
-        phone: d.phone,
-        email: d.email,
-        tax_percent: roundMoney(d.tax_percent),
-        service_charge_percent: roundMoney(d.service_charge_percent),
-        upi_id: d.upi_id,
-        upi_qr_url: d.upi_qr_url,
-        invoice_footer: d.invoice_footer,
-        default_language: d.default_language,
-        opening_hours: d.opening_hours,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', 1);
+      .upsert(
+        {
+          id: 1,
+          name: d.name,
+          tamil_name: d.tamil_name,
+          logo_url: d.logo_url,
+          address: d.address,
+          phone: d.phone,
+          email: d.email,
+          tax_percent: roundMoney(d.tax_percent),
+          service_charge_percent: roundMoney(d.service_charge_percent),
+          upi_id: d.upi_id,
+          upi_qr_url: d.upi_qr_url,
+          invoice_footer: d.invoice_footer,
+          default_language: d.default_language,
+          opening_hours: d.opening_hours,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      );
     if (error) throw error;
 
     const { data: settings, error: getErr } = await sb
@@ -1598,6 +1726,10 @@ router.patch('/settings', async (req, res) => {
       .eq('id', 1)
       .maybeSingle();
     if (getErr) throw getErr;
+
+    if (settings) {
+      getIO()?.to('admin').emit('settings:updated', settings);
+    }
 
     res.json({ settings });
   } catch (err) {

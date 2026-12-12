@@ -26,6 +26,7 @@ export default function AdminLoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [restaurantName, setRestaurantName] = useState('');
 
   useEffect(() => {
     if (admin) {
@@ -53,6 +54,14 @@ export default function AdminLoginPage() {
 
   useEffect(() => {
     checkSetupStatus();
+    apiFetch<{ settings: { name?: string } | null }>('/api/public/settings')
+      .then((d) => {
+        if (d.settings?.name) {
+          setRestaurantName(d.settings.name);
+          document.title = `${d.settings.name} — Admin Sign In`;
+        }
+      })
+      .catch(() => {});
   }, [checkSetupStatus]);
 
   const handleCopySql = async () => {
@@ -115,7 +124,9 @@ export default function AdminLoginPage() {
                   ? 'Finish Supabase Setup'
                   : needsSetup
                     ? 'Initial Owner Setup'
-                    : 'Restaurant Admin Sign In'}
+                    : restaurantName
+                      ? `${restaurantName} Admin Sign In`
+                      : 'Restaurant Admin Sign In'}
             </h1>
             <p className="text-sm text-slate-600">
               {needsDbGrant
@@ -211,7 +222,7 @@ export default function AdminLoginPage() {
                   required={!hasEnvPasscode}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="owner@kaverikitchen.in"
+                  placeholder="owner@restaurant.com"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
                 />
               </div>

@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import type { DashboardMetrics, OrderRecord } from '../types';
+import type { DashboardMetrics, OrderRecord, RestaurantSettings } from '../types';
 import { apiFetch } from '../utils/api';
 
 const NAV_ITEMS = [
@@ -45,6 +45,31 @@ export default function AdminLayout() {
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [newOrdersCount, setNewOrdersCount] = useState(0);
+  const [restaurantSettings, setRestaurantSettings] = useState<RestaurantSettings | null>(null);
+
+  useEffect(() => {
+    if (!admin) return;
+    apiFetch<{ settings: RestaurantSettings }>('/api/admin/settings')
+      .then((d) => {
+        if (d.settings) setRestaurantSettings(d.settings);
+      })
+      .catch(() => {});
+  }, [admin]);
+
+  useEffect(() => {
+    const onSettingsUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<RestaurantSettings>).detail;
+      if (detail) setRestaurantSettings(detail);
+    };
+    window.addEventListener('kaveri:settings-updated', onSettingsUpdated);
+    return () => window.removeEventListener('kaveri:settings-updated', onSettingsUpdated);
+  }, []);
+
+  useEffect(() => {
+    if (restaurantSettings?.name) {
+      document.title = `${restaurantSettings.name} — Admin Console`;
+    }
+  }, [restaurantSettings?.name]);
 
   useEffect(() => {
     if (!admin) return;
@@ -76,12 +101,17 @@ export default function AdminLayout() {
         .then((d) => setNewOrdersCount(d.metrics.newOrders))
         .catch(() => {});
     };
+    const onSettingsSocket = (nextSettings: RestaurantSettings) => {
+      if (nextSettings) setRestaurantSettings(nextSettings);
+    };
 
     socket.on('order:new', onNewOrder);
     socket.on('order:updated', onOrderUpdated);
+    socket.on('settings:updated', onSettingsSocket);
     return () => {
       socket.off('order:new', onNewOrder);
       socket.off('order:updated', onOrderUpdated);
+      socket.off('settings:updated', onSettingsSocket);
     };
   }, [socket, showToast]);
 
@@ -103,9 +133,19 @@ export default function AdminLayout() {
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-[#0F172A] text-slate-200">
-      <div className="h-16 px-5 border-b border-slate-800 flex items-center justify-between shrink-0">
-        <Link to="/admin" className="font-['Fraunces'] text-lg font-semibold text-white truncate">
-          Kaveri Kitchen
+      <div className="h-16 px-5 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+        <Link to="/admin" className="flex items-center gap-2.5 min-w-0">
+          {restaurantSettings?.logo_url ? (
+            <img
+              src={restaurantSettings.logo_url}
+              alt={restaurantSettings.name}
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 rounded-lg object-cover border border-slate-700 shrink-0"
+            />
+          ) : null}
+          <span className="font-['Fraunces'] text-lg font-semibold text-white truncate">
+            {restaurantSettings?.name || 'Kaveri Kitchen'}
+          </span>
         </Link>
         <button
           type="button"

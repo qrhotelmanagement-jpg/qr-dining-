@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   Archive,
+  CheckCircle2,
   Download,
   ExternalLink,
   Globe,
@@ -17,7 +18,7 @@ import type { RestaurantSettings, TableInfo } from '../../types';
 import { apiFetch } from '../../utils/api';
 
 export default function TablesAndQRPage({ mode }: { mode: 'tables' | 'qr' }) {
-  const { socket } = useAuth();
+  const { socket, socketConnected } = useAuth();
   const { showToast } = useToast();
 
   const [tables, setTables] = useState<TableInfo[]>([]);
@@ -27,6 +28,8 @@ export default function TablesAndQRPage({ mode }: { mode: 'tables' | 'qr' }) {
   const [newName, setNewName] = useState('');
   const [newCapacity, setNewCapacity] = useState('4');
   const [creating, setCreating] = useState(false);
+  const [confirmClearId, setConfirmClearId] = useState<number | null>(null);
+  const [clearingTableId, setClearingTableId] = useState<number | null>(null);
 
   const [standTable, setStandTable] = useState<TableInfo | null>(null);
   const [qrBaseUrl, setQrBaseUrl] = useState<string>(() => {
@@ -72,6 +75,16 @@ export default function TablesAndQRPage({ mode }: { mode: 'tables' | 'qr' }) {
   useEffect(() => {
     loadTables();
   }, [loadTables]);
+
+  useEffect(() => {
+    if (socketConnected) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadTables();
+      }
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [socketConnected, loadTables]);
 
   useEffect(() => {
     if (!socket) return;
@@ -139,6 +152,23 @@ export default function TablesAndQRPage({ mode }: { mode: 'tables' | 'qr' }) {
       loadTables();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to archive table.', 'error');
+    }
+  };
+
+  const clearTable = async (t: TableInfo) => {
+    if (clearingTableId !== null) return;
+    setClearingTableId(t.id);
+    try {
+      await apiFetch<{ ok: boolean; clearedCount: number }>(`/api/admin/tables/${t.id}/clear`, {
+        method: 'POST',
+      });
+      setConfirmClearId(null);
+      showToast(`${t.name} marked as Available.`, 'success');
+      loadTables();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to clear table.', 'error');
+    } finally {
+      setClearingTableId(null);
     }
   };
 
@@ -402,19 +432,27 @@ export default function TablesAndQRPage({ mode }: { mode: 'tables' | 'qr' }) {
                       </td>
                       <td className="py-3 px-4 font-mono tabular-nums">{t.capacity}</td>
                       <td className="py-3 px-4 text-xs font-semibold">
-                        <span
-                          className={
-                            t.status === 'Available'
-                              ? 'text-emerald-700'
-                              : t.status === 'Billing Pending'
-                                ? 'text-amber-700'
-                                : t.status === 'Occupied'
-                                  ? 'text-orange-700'
-                                  : 'text-slate-500'
-                          }
-                        >
-                          {t.status}
-                        </span>
+                        <div className="space-y-0.5">
+                          <span
+                            className={
+                              t.status === 'Available'
+                                ? 'text-emerald-700'
+                                : t.status === 'Billing Pending'
+                                  ? 'text-amber-700'
+                                  : t.status === 'Occupied'
+                                    ? 'text-orange-700'
+                                    : 'text-slate-500'
+                            }
+                          >
+                            {t.status}
+                          </span>
+                          {(t.status === 'Occupied' || t.status === 'Billing Pending') &&
+                          (t.activeOrdersCount || 0) === 0 ? (
+                            <p className="text-[11px] font-normal text-slate-500">
+                              Unpaid bill pending
+                            </p>
+                          ) : null}
+                        </div>
                       </td>
                       <td className="py-3 px-4 font-mono text-xs tabular-nums">
                         {t.activeOrdersCount || 0} active / {t.totalOrdersCount || 0} total
@@ -433,22 +471,56 @@ export default function TablesAndQRPage({ mode }: { mode: 'tables' | 'qr' }) {
                           </p>
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-right space-x-2">
-                        <button
-                          type="button"
-                          onClick={() => toggleActive(t)}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          {t.is_active ? 'Deactivate' : 'Activate'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => archiveTable(t)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 text-red-700 text-xs font-medium hover:bg-red-50"
-                        >
-                          <Archive className="w-3.5 h-3.5" />
-                          Archive
-                        </button>
+                      <td className="py-3 px-4 text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                          {t.is_active === 1 && t.status !== 'Available' ? (
+                            confirmClearId === t.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={clearingTableId === t.id}
+                                  onClick={() => clearTable(t)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  {clearingTableId === t.id ? 'Clearing...' : 'Confirm Available'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={clearingTableId === t.id}
+                                  onClick={() => setConfirmClearId(null)}
+                                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmClearId(t.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-medium hover:bg-emerald-100 whitespace-nowrap"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Mark Available
+                              </button>
+                            )
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => toggleActive(t)}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            {t.is_active ? 'Deactivate' : 'Activate'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => archiveTable(t)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 text-red-700 text-xs font-medium hover:bg-red-50"
+                          >
+                            <Archive className="w-3.5 h-3.5" />
+                            Archive
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

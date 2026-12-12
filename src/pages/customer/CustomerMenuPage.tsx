@@ -235,6 +235,12 @@ export default function CustomerMenuPage() {
     };
   }, [tableId, menuCacheKey]);
 
+  useEffect(() => {
+    if (settings?.name) {
+      document.title = `${settings.name} — Digital Menu`;
+    }
+  }, [settings?.name]);
+
   const copy = UI_COPY[lang];
 
   const itemMap = useMemo(() => {

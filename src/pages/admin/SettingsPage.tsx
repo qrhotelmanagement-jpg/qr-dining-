@@ -50,23 +50,24 @@ export default function SettingsPage() {
       const res = await apiFetch<{ settings: RestaurantSettings }>('/api/admin/settings', {
         method: 'PATCH',
         body: JSON.stringify({
-          name: form.name,
-          tamil_name: form.tamil_name,
+          name: (form.name || '').trim(),
+          tamil_name: (form.tamil_name || '').trim(),
           logo_url: form.logo_url || '',
-          address: form.address,
-          phone: form.phone,
+          address: (form.address || '').trim(),
+          phone: (form.phone || '').trim(),
           email: form.email || '',
           tax_percent: Number(form.tax_percent) || 0,
           service_charge_percent: Number(form.service_charge_percent) || 0,
           upi_id: form.upi_id || '',
           upi_qr_url: form.upi_qr_url || '',
           invoice_footer: form.invoice_footer || '',
-          default_language: form.default_language,
-          opening_hours: form.opening_hours,
+          default_language: form.default_language || 'en',
+          opening_hours: form.opening_hours || '',
         }),
       });
       setForm(res.settings);
-      showToast('Restaurant settings saved and synced across customer menu, QR stands, and invoices.', 'success');
+      window.dispatchEvent(new CustomEvent('kaveri:settings-updated', { detail: res.settings }));
+      showToast('Restaurant settings saved and synced across admin console, customer menu, QR stands, and invoices.', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to save settings.', 'error');
     } finally {

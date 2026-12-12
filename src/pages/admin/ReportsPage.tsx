@@ -14,7 +14,7 @@ import {
 import { Bar, Doughnut, Line } from 'react-chartjs-2';
 import { jsPDF } from 'jspdf';
 import { Download, FileSpreadsheet } from 'lucide-react';
-import type { ReportsData } from '../../types';
+import type { ReportsData, RestaurantSettings } from '../../types';
 import { apiFetch, formatINR } from '../../utils/api';
 
 ChartJS.register(
@@ -34,7 +34,16 @@ export default function ReportsPage() {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [data, setData] = useState<ReportsData | null>(null);
+  const [restaurantName, setRestaurantName] = useState('Restaurant');
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    apiFetch<{ settings: RestaurantSettings }>('/api/admin/settings')
+      .then((res) => {
+        if (res.settings?.name) setRestaurantName(res.settings.name);
+      })
+      .catch(() => {});
+  }, []);
 
   const loadReports = useCallback(async () => {
     setLoading(true);
@@ -75,19 +84,21 @@ export default function ReportsPage() {
     const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
+    const slug = restaurantName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'restaurant';
     const a = document.createElement('a');
     a.href = url;
-    a.download = `kaveri-sales-report-${range}.csv`;
+    a.download = `${slug}-sales-report-${range}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   const exportPdf = () => {
     if (!data) return;
+    const slug = restaurantName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'restaurant';
     const doc = new jsPDF({ unit: 'mm', format: 'a4' });
     let y = 20;
     doc.setFontSize(16);
-    doc.text('Kaveri Kitchen — Sales & Revenue Report', 20, y);
+    doc.text(`${restaurantName} — Sales & Revenue Report`, 20, y);
     y += 8;
     doc.setFontSize(10);
     doc.text(`Period: ${range.toUpperCase()} ${fromDate ? `(${fromDate} to ${toDate || 'Now'})` : ''}`, 20, y);
@@ -116,7 +127,7 @@ export default function ReportsPage() {
       y += 6;
     }
 
-    doc.save(`kaveri-sales-report-${range}.pdf`);
+    doc.save(`${slug}-sales-report-${range}.pdf`);
   };
 
   return (

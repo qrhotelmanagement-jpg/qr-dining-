@@ -82,6 +82,12 @@ export default function CustomerTrackPage() {
   }, [clockOffsetMs]);
 
   useEffect(() => {
+    if (settings?.name) {
+      document.title = `${settings.name} — Order Tracker`;
+    }
+  }, [settings?.name]);
+
+  useEffect(() => {
     if (!trackingToken || isVercelHost) return;
     let active = true;
     let socket: ReturnType<typeof io> | null = null;

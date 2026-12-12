@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Plus, Upload } from 'lucide-react';
+import { Ban, CheckCircle2, Plus, Trash2, Upload } from 'lucide-react';
 import { DishImage } from '../../components/DishImage';
 import { useToast } from '../../context/ToastContext';
 import type { Category, MenuItem } from '../../types';
@@ -33,6 +33,8 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
   const [isRecommended, setIsRecommended] = useState(false);
 
   const [uploading, setUploading] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingItemId, setDeletingItemId] = useState<number | null>(null);
 
   const loadAll = useCallback(async () => {
     try {
@@ -153,14 +155,55 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
   };
 
   const toggleItemFlag = async (item: MenuItem, field: 'is_available' | 'is_active') => {
+    const nextValue = item[field] !== 1;
     try {
       await apiFetch(`/api/admin/menu/${item.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ [field]: item[field] !== 1 }),
+        body: JSON.stringify({ [field]: nextValue }),
       });
+      if (field === 'is_available') {
+        showToast(
+          `${item.name_en} marked as ${nextValue ? 'In Stock' : 'Out of Stock'}.`,
+          nextValue ? 'success' : 'info'
+        );
+      } else {
+        showToast(
+          `${item.name_en} ${nextValue ? 'restored to menu' : 'archived'}.`,
+          'info'
+        );
+      }
       loadAll();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Update failed.', 'error');
+    }
+  };
+
+  const deleteMenuItem = async (item: MenuItem) => {
+    if (deletingItemId !== null) return;
+    setDeletingItemId(item.id);
+    try {
+      await apiFetch<{ deleted: boolean }>(`/api/admin/menu/${item.id}`, {
+        method: 'DELETE',
+      });
+      if (itemEditId === item.id) {
+        setItemEditId(null);
+        setItemEn('');
+        setItemTa('');
+        setDescEn('');
+        setDescTa('');
+        setPrice('');
+        setPrepMins('15');
+        setItemImg('');
+        setIsPopular(false);
+        setIsRecommended(false);
+      }
+      setConfirmDeleteId(null);
+      showToast(`${item.name_en} deleted permanently.`, 'success');
+      loadAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete menu item.', 'error');
+    } finally {
+      setDeletingItemId(null);
     }
   };
 
@@ -513,43 +556,99 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
                     {item.prep_duration_mins}m
                   </td>
                   <td className="py-3 px-4 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => toggleItemFlag(item, 'is_available')}
-                      className={`font-semibold ${
-                        item.is_available ? 'text-emerald-700' : 'text-red-700'
-                      }`}
-                    >
-                      {item.is_available ? 'In Stock (Tap to Disable)' : 'Sold Out (Tap to Enable)'}
-                    </button>
+                    <div className="space-y-0.5">
+                      <span
+                        className={`font-semibold ${
+                          item.is_available ? 'text-emerald-700' : 'text-red-700'
+                        }`}
+                      >
+                        {item.is_available ? 'In Stock' : 'Out of Stock'}
+                      </span>
+                      {!item.is_active ? (
+                        <p className="text-[11px] font-medium text-slate-500">Archived</p>
+                      ) : null}
+                    </div>
                   </td>
-                  <td className="py-3 px-4 text-right space-x-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setItemEditId(item.id);
-                        setItemCatId(String(item.category_id));
-                        setItemEn(item.name_en);
-                        setItemTa(item.name_ta);
-                        setDescEn(item.description_en);
-                        setDescTa(item.description_ta);
-                        setPrice(String(item.price));
-                        setPrepMins(String(item.prep_duration_mins));
-                        setItemImg(item.image_url);
-                        setIsPopular(item.is_popular === 1);
-                        setIsRecommended(item.is_recommended === 1);
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleItemFlag(item, 'is_active')}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700"
-                    >
-                      {item.is_active ? 'Archive' : 'Restore'}
-                    </button>
+                  <td className="py-3 px-4 text-right">
+                    <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleItemFlag(item, 'is_available')}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap ${
+                          item.is_available
+                            ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                            : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                        }`}
+                      >
+                        {item.is_available ? (
+                          <>
+                            <Ban className="w-3.5 h-3.5" />
+                            Out of Stock
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            In Stock
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setItemEditId(item.id);
+                          setItemCatId(String(item.category_id));
+                          setItemEn(item.name_en);
+                          setItemTa(item.name_ta);
+                          setDescEn(item.description_en);
+                          setDescTa(item.description_ta);
+                          setPrice(String(item.price));
+                          setPrepMins(String(item.prep_duration_mins));
+                          setItemImg(item.image_url);
+                          setIsPopular(item.is_popular === 1);
+                          setIsRecommended(item.is_recommended === 1);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleItemFlag(item, 'is_active')}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        {item.is_active ? 'Archive' : 'Restore'}
+                      </button>
+                      {confirmDeleteId === item.id ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={deletingItemId === item.id}
+                            onClick={() => deleteMenuItem(item)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-medium hover:bg-red-700 disabled:opacity-60 whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            {deletingItemId === item.id ? 'Deleting...' : 'Confirm Delete'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingItemId === item.id}
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(item.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 text-red-700 text-xs font-medium hover:bg-red-50 whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
