@@ -14,6 +14,7 @@ import PaymentsPage from './pages/admin/PaymentsPage';
 import ReportsPage from './pages/admin/ReportsPage';
 import SettingsPage from './pages/admin/SettingsPage';
 import TablesAndQRPage from './pages/admin/TablesAndQRPage';
+import TakeAwayPage from './pages/admin/TakeAwayPage';
 import CustomerMenuPage from './pages/customer/CustomerMenuPage';
 import CustomerTrackPage from './pages/customer/CustomerTrackPage';
 
@@ -42,6 +43,7 @@ export default function App() {
             <Route path="/admin" element={<AdminLayout />}>
               <Route index element={<DashboardPage />} />
               <Route path="orders" element={<OrdersPage />} />
+              <Route path="takeaway" element={<TakeAwayPage />} />
               <Route path="kitchen" element={<KitchenPage />} />
               <Route path="cashier" element={<CashierPage />} />
               <Route path="payments" element={<PaymentsPage />} />

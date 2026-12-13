@@ -14,6 +14,7 @@ import {
   QrCode,
   Receipt,
   Settings,
+  ShoppingBag,
   Smartphone,
   TableProperties,
   UtensilsCrossed,
@@ -34,6 +35,7 @@ import {
 
 const NAV_ITEMS = [
   { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, exact: true },
+  { to: '/admin/takeaway', label: 'Take Away Counter', icon: ShoppingBag },
   { to: '/admin/orders', label: 'Orders', icon: ClipboardList, badgeKey: 'newOrders' as const },
   { to: '/admin/kitchen', label: 'Kitchen Management', icon: ChefHat },
   { to: '/admin/cashier', label: 'Cashier & Billing', icon: Receipt },
@@ -163,8 +165,12 @@ export default function AdminLayout() {
   useEffect(() => {
     if (!socket) return;
     const onNewOrder = (order: OrderRecord) => {
-      setNewOrdersCount((c) => c + 1);
-      notifyNewOrder(order);
+      if (order.overall_status === 'NEW') {
+        setNewOrdersCount((c) => c + 1);
+        notifyNewOrder(order);
+      } else {
+        knownOrderIdsRef.current?.add(Number(order.id));
+      }
     };
     const onOrderUpdated = () => {
       syncDashboardState(false);
@@ -369,6 +375,13 @@ export default function AdminLayout() {
               </button>
             </div>
 
+            <Link
+              to="/admin/takeaway"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-orange-600 text-white text-xs font-semibold hover:bg-orange-700 transition-colors whitespace-nowrap"
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span>Take Away</span>
+            </Link>
             <Link
               to="/admin/customer"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"

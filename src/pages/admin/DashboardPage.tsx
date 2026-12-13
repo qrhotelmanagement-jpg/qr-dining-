@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, RefreshCw } from 'lucide-react';
+import { ArrowRight, RefreshCw, ShoppingBag } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { DashboardMetrics, OrderRecord } from '../../types';
 import { apiFetch, formatDateTime, formatINR, statusBadgeLabel } from '../../utils/api';
@@ -88,7 +88,7 @@ export default function DashboardPage() {
             Real-time order pipeline, kitchen load, table occupancy, and verified cash/UPI revenue.
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={loadDashboard}
@@ -97,6 +97,13 @@ export default function DashboardPage() {
             <RefreshCw className="w-3.5 h-3.5" />
             Refresh
           </button>
+          <Link
+            to="/admin/takeaway"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-orange-600 text-white text-xs font-semibold hover:bg-orange-700"
+          >
+            <ShoppingBag className="w-3.5 h-3.5" />
+            Take Away
+          </Link>
           <Link
             to="/admin/orders"
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"

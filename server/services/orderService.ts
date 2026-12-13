@@ -225,7 +225,7 @@ function safeParseJson<T>(str: string, fallback: T): T {
   }
 }
 
-function encodeGuestIntoNotes(params: {
+export function encodeGuestIntoNotes(params: {
   notes?: string;
   customerName?: string;
   customerPhone?: string;

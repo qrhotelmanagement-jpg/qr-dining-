@@ -10,8 +10,10 @@ import { requireAdmin, type AuthenticatedRequest } from '../middleware/auth.ts';
 import {
   computeTableStatusFromData,
   deriveOverallStatus,
+  encodeGuestIntoNotes,
   formatTableUniqueId,
   generateNextInvoiceNumber,
+  generateNextOrderNumber,
   generateNextTableCode,
   hydrateOrder,
   hydrateOrders,
@@ -1400,6 +1402,298 @@ router.post('/invoices/generate', async (req: AuthenticatedRequest, res) => {
     res.status(201).json({ invoice, order: hydratedOrder, reused: false });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to generate invoice.' });
+  }
+});
+
+/* ---------------- TAKE AWAY COUNTER POS ---------------- */
+async function ensureTakeAwayTableId(sb: ReturnType<typeof getSupabase>): Promise<number> {
+  const { data: existing } = await sb
+    .from('tables')
+    .select('id')
+    .eq('table_code', 'TAKEAWAY')
+    .limit(1)
+    .maybeSingle();
+
+  if (existing) {
+    return Number(existing.id);
+  }
+
+  const nowIso = new Date().toISOString();
+  const qrToken = `takeaway-${crypto.randomBytes(8).toString('hex')}`;
+  const { data: inserted, error } = await sb
+    .from('tables')
+    .insert({
+      name: 'Take Away',
+      capacity: 1,
+      table_code: 'TAKEAWAY',
+      qr_token: qrToken,
+      is_active: 0,
+      is_archived: 1,
+      created_at: nowIso,
+      updated_at: nowIso,
+    })
+    .select('id')
+    .single();
+
+  if (error) {
+    if (error.code === '23505') {
+      const { data: raced } = await sb
+        .from('tables')
+        .select('id')
+        .eq('table_code', 'TAKEAWAY')
+        .limit(1)
+        .maybeSingle();
+      if (raced) return Number(raced.id);
+    }
+    throw error;
+  }
+
+  return Number(inserted.id);
+}
+
+const takeAwayOrderSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        menuItemId: z.number().int().positive(),
+        quantity: z.number().int().min(1).max(50),
+        specialInstructions: z.string().max(200).optional().default(''),
+      })
+    )
+    .min(1, 'Select at least one available dish.')
+    .max(50),
+  customerName: z.string().trim().max(80).optional().default(''),
+  customerPhone: z.string().trim().max(24).optional().default(''),
+  specialInstructions: z.string().trim().max(300).optional().default(''),
+  discountAmount: z.number().min(0).max(50000).optional().default(0),
+  payNow: z.boolean().optional().default(true),
+  paymentMethod: z.enum(['Cash', 'UPI']).optional().default('Cash'),
+  transactionRef: z.string().trim().max(100).optional().default(''),
+  paymentNotes: z.string().trim().max(300).optional().default(''),
+  sendToKitchen: z.boolean().optional().default(false),
+});
+
+router.post('/takeaway/orders', async (req: AuthenticatedRequest, res) => {
+  const parsed = takeAwayOrderSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message || 'Invalid take away order payload.',
+    });
+    return;
+  }
+
+  try {
+    const sb = getSupabase();
+    const d = parsed.data;
+
+    const [{ data: settings, error: settingsErr }, tableId] = await Promise.all([
+      sb
+        .from('restaurant_settings')
+        .select(
+          'name, tamil_name, logo_url, address, phone, email, currency, tax_percent, service_charge_percent, upi_id, upi_qr_url, invoice_footer'
+        )
+        .eq('id', 1)
+        .single(),
+      ensureTakeAwayTableId(sb),
+    ]);
+    if (settingsErr || !settings) {
+      res.status(500).json({ error: 'Restaurant settings are missing.' });
+      return;
+    }
+
+    const requestedIds = Array.from(new Set(d.items.map((l) => l.menuItemId)));
+    const { data: menuRows, error: menuErr } = await sb
+      .from('menu_items')
+      .select('id, category_id, name_en, name_ta, price, is_available, is_active, prep_duration_mins')
+      .in('id', requestedIds);
+    if (menuErr) throw menuErr;
+
+    const catIds = Array.from(new Set((menuRows || []).map((m) => Number(m.category_id))));
+    const { data: catRows } = catIds.length
+      ? await sb.from('categories').select('id, is_active').in('id', catIds)
+      : { data: [] };
+
+    const catActiveMap = new Map<number, number>();
+    for (const c of catRows || []) {
+      catActiveMap.set(Number(c.id), Number(c.is_active));
+    }
+    const menuMap = new Map<number, any>();
+    for (const m of menuRows || []) {
+      menuMap.set(Number(m.id), m);
+    }
+
+    const validatedLines: {
+      menuItemId: number;
+      nameEn: string;
+      nameTa: string;
+      price: number;
+      quantity: number;
+      specialInstructions: string;
+      prepDurationMins: number;
+    }[] = [];
+
+    let subtotal = 0;
+    for (const line of d.items) {
+      const menuItem = menuMap.get(line.menuItemId);
+      const catActive = menuItem ? catActiveMap.get(Number(menuItem.category_id)) : 0;
+
+      if (!menuItem || menuItem.is_active !== 1 || catActive !== 1 || menuItem.is_available !== 1) {
+        res.status(409).json({
+          error: `${menuItem?.name_en || `Dish #${line.menuItemId}`} is currently unavailable.`,
+        });
+        return;
+      }
+
+      const qty = Math.max(1, Math.min(50, Math.floor(line.quantity)));
+      subtotal = roundMoney(subtotal + Number(menuItem.price) * qty);
+      validatedLines.push({
+        menuItemId: Number(menuItem.id),
+        nameEn: menuItem.name_en,
+        nameTa: menuItem.name_ta,
+        price: Number(menuItem.price),
+        quantity: qty,
+        specialInstructions: (line.specialInstructions || '').trim().slice(0, 200),
+        prepDurationMins: Number(menuItem.prep_duration_mins) || 15,
+      });
+    }
+
+    const discount = Math.min(roundMoney(d.discountAmount), subtotal);
+    const discountedSubtotal = roundMoney(subtotal - discount);
+    const taxPercent = Number(settings.tax_percent || 0);
+    const servicePercent = Number(settings.service_charge_percent || 0);
+    const taxAmount = roundMoney((discountedSubtotal * taxPercent) / 100);
+    const serviceChargeAmount = roundMoney((discountedSubtotal * servicePercent) / 100);
+    const grandTotal = roundMoney(discountedSubtotal + taxAmount + serviceChargeAmount);
+
+    const orderNumber = await generateNextOrderNumber();
+    const trackingToken = crypto.randomBytes(20).toString('hex');
+    const nowIso = new Date().toISOString();
+
+    const overallStatus = d.sendToKitchen ? 'ACCEPTED' : d.payNow ? 'COMPLETED' : 'ACCEPTED';
+    const dishStatus: DishStatus = !d.sendToKitchen && d.payNow ? 'Served' : 'Pending';
+    const paymentStatus = d.payNow ? 'Paid' : 'Pending';
+
+    const { data: insertedOrder, error: orderErr } = await sb
+      .from('orders')
+      .insert({
+        order_number: orderNumber,
+        tracking_token: trackingToken,
+        client_request_id: null,
+        table_id: tableId,
+        table_name_snapshot: 'Take Away',
+        table_code_snapshot: 'TAKEAWAY',
+        subtotal,
+        discount_amount: discount,
+        tax_percent_snapshot: taxPercent,
+        tax_amount: taxAmount,
+        service_charge_percent_snapshot: servicePercent,
+        service_charge_amount: serviceChargeAmount,
+        grand_total: grandTotal,
+        overall_status: overallStatus,
+        payment_status: paymentStatus,
+        special_instructions: encodeGuestIntoNotes({
+          notes: d.specialInstructions,
+          customerName: d.customerName,
+          customerPhone: d.customerPhone,
+        }),
+        accepted_at: nowIso,
+        completed_at: overallStatus === 'COMPLETED' ? nowIso : null,
+        created_at: nowIso,
+        updated_at: nowIso,
+      })
+      .select('id')
+      .single();
+    if (orderErr) throw orderErr;
+
+    const orderId = Number(insertedOrder.id);
+    const history = JSON.stringify(
+      dishStatus === 'Served'
+        ? [
+            { status: 'Pending', at: nowIso },
+            { status: 'Served', at: nowIso },
+          ]
+        : [{ status: 'Pending', at: nowIso }]
+    );
+
+    const { error: itemsErr } = await sb.from('order_items').insert(
+      validatedLines.map((line) => ({
+        order_id: orderId,
+        menu_item_id: line.menuItemId,
+        name_en_snapshot: line.nameEn,
+        name_ta_snapshot: line.nameTa,
+        unit_price_snapshot: line.price,
+        quantity: line.quantity,
+        special_instructions: line.specialInstructions,
+        dish_status: dishStatus,
+        prep_duration_mins: line.prepDurationMins,
+        ready_at: dishStatus === 'Served' ? nowIso : null,
+        status_history_json: history,
+      }))
+    );
+    if (itemsErr) throw itemsErr;
+
+    const invoiceNumber = await generateNextInvoiceNumber();
+    const itemsSnapshot = validatedLines.map((line) => ({
+      name_en: line.nameEn,
+      name_ta: line.nameTa,
+      quantity: line.quantity,
+      unit_price: line.price,
+      line_total: roundMoney(line.price * line.quantity),
+    }));
+
+    const { data: invoice, error: invErr } = await sb
+      .from('invoices')
+      .insert({
+        invoice_number: invoiceNumber,
+        order_id: orderId,
+        order_number: orderNumber,
+        table_name_snapshot: 'Take Away',
+        restaurant_snapshot_json: JSON.stringify(settings),
+        items_snapshot_json: JSON.stringify(itemsSnapshot),
+        subtotal,
+        discount_amount: discount,
+        tax_amount: taxAmount,
+        service_charge_amount: serviceChargeAmount,
+        grand_total: grandTotal,
+        payment_method: d.payNow ? d.paymentMethod : 'Unpaid',
+        payment_status: paymentStatus,
+        generated_by_admin_id:
+          req.admin?.adminId && req.admin.adminId > 0 ? req.admin.adminId : null,
+        created_at: nowIso,
+      })
+      .select('*')
+      .single();
+    if (invErr) throw invErr;
+
+    if (d.payNow) {
+      const adminId = req.admin?.adminId && req.admin.adminId > 0 ? req.admin.adminId : null;
+      const adminName = req.admin?.name || 'Admin';
+      const { error: payErr } = await sb.from('payments').insert({
+        order_id: orderId,
+        invoice_id: Number(invoice.id),
+        amount: grandTotal,
+        method: d.paymentMethod,
+        status: 'Paid',
+        transaction_ref: d.transactionRef,
+        notes: d.paymentNotes || 'Take Away counter settlement',
+        confirmed_by_admin_id: adminId,
+        confirmed_by_name: adminName,
+        confirmed_at: nowIso,
+        created_at: nowIso,
+      });
+      if (payErr) throw payErr;
+    }
+
+    const hydratedOrder = (await hydrateOrder(orderId))!;
+    broadcastOrderUpdate(hydratedOrder, 'order:new');
+    if (d.payNow) {
+      broadcastPaymentUpdate(hydratedOrder);
+    }
+    res.status(201).json({ order: hydratedOrder, invoice: hydratedOrder.invoice });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to create take away order.',
+    });
   }
 });
 
