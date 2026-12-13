@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import {
   BarChart3,
+  BellRing,
   ChefHat,
   ClipboardList,
   CreditCard,
@@ -16,12 +17,20 @@ import {
   Smartphone,
   TableProperties,
   UtensilsCrossed,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import type { DashboardMetrics, OrderRecord, RestaurantSettings } from '../types';
 import { apiFetch } from '../utils/api';
+import {
+  bindAudioUnlockListeners,
+  isOrderSoundEnabled,
+  playOrderArrivalChime,
+  setOrderSoundEnabled,
+} from '../utils/sound';
 
 const NAV_ITEMS = [
   { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, exact: true },
@@ -46,6 +55,71 @@ export default function AdminLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [newOrdersCount, setNewOrdersCount] = useState(0);
   const [restaurantSettings, setRestaurantSettings] = useState<RestaurantSettings | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isOrderSoundEnabled());
+
+  const knownOrderIdsRef = useRef<Set<number> | null>(null);
+  const alertedOrderIdsRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    return bindAudioUnlockListeners();
+  }, []);
+
+  const notifyNewOrder = useCallback(
+    (order: OrderRecord) => {
+      const oid = Number(order.id);
+      if (alertedOrderIdsRef.current.has(oid)) return;
+      alertedOrderIdsRef.current.add(oid);
+      knownOrderIdsRef.current?.add(oid);
+
+      const guestSuffix = order.customer_name ? ` (${order.customer_name})` : '';
+      showToast(
+        `New order ${order.order_number} from ${order.table_name_snapshot}${guestSuffix}`,
+        'info'
+      );
+      if (soundEnabled) {
+        void playOrderArrivalChime();
+      }
+    },
+    [showToast, soundEnabled]
+  );
+
+  const syncDashboardState = useCallback(
+    (detectNewOrders: boolean) => {
+      if (!admin) return;
+      apiFetch<{ metrics: DashboardMetrics; recentOrders?: OrderRecord[] }>('/api/admin/dashboard')
+        .then((d) => {
+          setNewOrdersCount(d.metrics.newOrders);
+          const recent = d.recentOrders || [];
+          if (knownOrderIdsRef.current === null) {
+            knownOrderIdsRef.current = new Set(recent.map((o) => Number(o.id)));
+            return;
+          }
+
+          const unseenNew = recent.filter(
+            (o) => !knownOrderIdsRef.current!.has(Number(o.id)) && o.overall_status === 'NEW'
+          );
+          for (const o of recent) {
+            knownOrderIdsRef.current.add(Number(o.id));
+          }
+
+          if (detectNewOrders && unseenNew.length > 0) {
+            notifyNewOrder(unseenNew[0]);
+            for (let i = 1; i < unseenNew.length; i++) {
+              const extra = unseenNew[i];
+              if (!alertedOrderIdsRef.current.has(Number(extra.id))) {
+                alertedOrderIdsRef.current.add(Number(extra.id));
+                showToast(
+                  `New order ${extra.order_number} from ${extra.table_name_snapshot}`,
+                  'info'
+                );
+              }
+            }
+          }
+        })
+        .catch(() => {});
+    },
+    [admin, notifyNewOrder, showToast]
+  );
 
   useEffect(() => {
     if (!admin) return;
@@ -73,33 +147,27 @@ export default function AdminLayout() {
 
   useEffect(() => {
     if (!admin) return;
-    apiFetch<{ metrics: DashboardMetrics }>('/api/admin/dashboard')
-      .then((d) => setNewOrdersCount(d.metrics.newOrders))
-      .catch(() => {});
-  }, [admin, location.pathname]);
+    syncDashboardState(true);
+  }, [admin, location.pathname, syncDashboardState]);
 
   useEffect(() => {
     if (!admin || socketConnected) return;
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        apiFetch<{ metrics: DashboardMetrics }>('/api/admin/dashboard')
-          .then((d) => setNewOrdersCount(d.metrics.newOrders))
-          .catch(() => {});
+        syncDashboardState(true);
       }
-    }, 6000);
+    }, 5000);
     return () => clearInterval(timer);
-  }, [admin, socketConnected]);
+  }, [admin, socketConnected, syncDashboardState]);
 
   useEffect(() => {
     if (!socket) return;
     const onNewOrder = (order: OrderRecord) => {
       setNewOrdersCount((c) => c + 1);
-      showToast(`New order ${order.order_number} from ${order.table_name_snapshot}`, 'info');
+      notifyNewOrder(order);
     };
     const onOrderUpdated = () => {
-      apiFetch<{ metrics: DashboardMetrics }>('/api/admin/dashboard')
-        .then((d) => setNewOrdersCount(d.metrics.newOrders))
-        .catch(() => {});
+      syncDashboardState(false);
     };
     const onSettingsSocket = (nextSettings: RestaurantSettings) => {
       if (nextSettings) setRestaurantSettings(nextSettings);
@@ -113,7 +181,26 @@ export default function AdminLayout() {
       socket.off('order:updated', onOrderUpdated);
       socket.off('settings:updated', onSettingsSocket);
     };
-  }, [socket, showToast]);
+  }, [socket, notifyNewOrder, syncDashboardState]);
+
+  const handleToggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    setOrderSoundEnabled(next);
+    if (next) {
+      void playOrderArrivalChime(true);
+      showToast('Order arrival chime enabled.', 'success');
+    } else {
+      showToast('Order arrival chime muted.', 'info');
+    }
+  };
+
+  const handleTestSound = async () => {
+    const played = await playOrderArrivalChime(true);
+    if (!played) {
+      showToast('Browser blocked audio. Tap anywhere on the page and try again.', 'error');
+    }
+  };
 
   if (authLoading) {
     return (
@@ -242,8 +329,8 @@ export default function AdminLayout() {
             </div>
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
-            <span className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <span className="hidden md:inline-flex items-center gap-1.5 text-xs text-slate-600 mr-1">
               <span
                 className={`w-2 h-2 rounded-full ${
                   socketConnected ? 'bg-emerald-600' : realtimeSupported ? 'bg-amber-500' : 'bg-emerald-600'
@@ -252,19 +339,49 @@ export default function AdminLayout() {
               />
               {socketConnected ? 'Live Sync' : realtimeSupported ? 'Reconnecting' : 'Auto-Sync'}
             </span>
+
+            <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden">
+              <button
+                type="button"
+                onClick={handleToggleSound}
+                title={soundEnabled ? 'Mute new order sound' : 'Enable new order sound'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  soundEnabled
+                    ? 'text-orange-800 bg-orange-50/70 hover:bg-orange-100/70'
+                    : 'text-slate-500 hover:bg-slate-50'
+                }`}
+              >
+                {soundEnabled ? (
+                  <Volume2 className="w-3.5 h-3.5 text-orange-700" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+                )}
+                <span className="hidden sm:inline">{soundEnabled ? 'Sound On' : 'Muted'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleTestSound}
+                title="Test order arrival chime"
+                aria-label="Test order arrival chime"
+                className="px-2 py-1.5 border-l border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
+              >
+                <BellRing className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
             <Link
               to="/admin/customer"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
             >
               <Smartphone className="w-3.5 h-3.5" />
-              Customer Page
+              <span className="hidden sm:inline">Customer Page</span>
             </Link>
             <Link
               to="/admin/qr"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
             >
               <QrCode className="w-3.5 h-3.5" />
-              Table QRs
+              <span className="hidden sm:inline">Table QRs</span>
             </Link>
           </div>
         </header>
