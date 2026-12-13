@@ -12,6 +12,9 @@ export interface QueuedOrder {
   clientRequestId: string;
   tableId: string;
   tableName: string;
+  customerName?: string;
+  customerPhone?: string;
+  guestCount?: number;
   items: QueuedOrderItem[];
   specialInstructions: string;
   estimatedTotal: number;
@@ -82,6 +85,9 @@ export function isRetryableNetworkError(err: unknown): boolean {
 
 export async function submitOrderToServer(entry: {
   tableId: string;
+  customerName?: string;
+  customerPhone?: string;
+  guestCount?: number;
   items: { menuItemId: number; quantity: number; specialInstructions?: string }[];
   specialInstructions?: string;
   clientRequestId: string;
@@ -92,6 +98,9 @@ export async function submitOrderToServer(entry: {
     body: JSON.stringify({
       tableId: entry.tableId,
       qrToken: entry.tableId,
+      customerName: entry.customerName || '',
+      customerPhone: entry.customerPhone || '',
+      guestCount: entry.guestCount,
       items: entry.items.map((i) => ({
         menuItemId: i.menuItemId,
         quantity: i.quantity,
@@ -133,6 +142,9 @@ export async function flushOrderQueue(tableKey: string): Promise<{
     try {
       const order = await submitOrderToServer({
         tableId: item.tableId,
+        customerName: item.customerName,
+        customerPhone: item.customerPhone,
+        guestCount: item.guestCount,
         items: item.items,
         specialInstructions: item.specialInstructions,
         clientRequestId: item.clientRequestId,

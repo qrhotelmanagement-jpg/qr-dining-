@@ -141,6 +141,9 @@ const createOrderSchema = z
   .object({
     tableId: z.string().trim().min(1).max(128).optional(),
     qrToken: z.string().trim().min(1).max(128).optional(),
+    customerName: z.string().trim().max(80).optional().default(''),
+    customerPhone: z.string().trim().max(24).optional().default(''),
+    guestCount: z.number().int().min(1).max(30).optional(),
     items: z
       .array(
         z.object({

@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
 
 export interface SalesAiInsightsInput {
@@ -66,13 +69,32 @@ const GEMINI_MODEL = 'gemini-4-hydrogen';
 let cachedKey = '';
 let cachedClient: GoogleGenAI | null = null;
 
+function cleanEnvValue(raw?: string): string {
+  if (!raw) return '';
+  return raw.trim().replace(/^['"]|['"]$/g, '').trim();
+}
+
+function readLocalGeminiKeyFallback(): string {
+  try {
+    const localEnvPath = path.resolve(process.cwd(), '.env');
+    if (fs.existsSync(localEnvPath)) {
+      const parsed = dotenv.parse(fs.readFileSync(localEnvPath));
+      return cleanEnvValue(parsed.GEMINI_API_KEY);
+    }
+  } catch {
+    // ignore local .env read errors in serverless environments
+  }
+  return '';
+}
+
 function getGeminiClient(): GoogleGenAI {
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const apiKey = cleanEnvValue(process.env.GEMINI_API_KEY) || readLocalGeminiKeyFallback();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    throw new GeminiServiceError(
-      'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets (or your Vercel environment variables).',
-      503
-    );
+    const message =
+      process.env.VERCEL === '1'
+        ? 'GEMINI_API_KEY is missing on Vercel. Add GEMINI_API_KEY in Vercel → Project Settings → Environment Variables (Production & Preview), then redeploy.'
+        : 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.';
+    throw new GeminiServiceError(message, 503);
   }
 
   if (!cachedClient || cachedKey !== apiKey) {

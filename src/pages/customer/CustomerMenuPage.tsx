@@ -6,12 +6,16 @@ import {
   Clock,
   Globe,
   Minus,
+  Pencil,
+  Phone,
   Plus,
   RefreshCw,
   Search,
   ShoppingBag,
   Sparkles,
   Trash2,
+  User,
+  Users,
   UtensilsCrossed,
   WifiOff,
   X,
@@ -79,6 +83,19 @@ const UI_COPY = {
     savedLocallyToast:
       'Network unstable — order saved locally and will sync automatically when connected.',
     syncedToastPrefix: 'Synced to kitchen:',
+    checkInTitle: 'Welcome! Quick Table Check-In',
+    checkInSubtitle: 'Enter your name and phone number to browse the menu and place your order.',
+    nameLabel: 'Your Name',
+    namePlaceholder: 'e.g. Karthik',
+    phoneLabel: 'Phone Number',
+    phonePlaceholder: 'e.g. 98765 43210',
+    guestsLabel: 'Guests at Table (Optional)',
+    continueToMenu: 'Continue to Menu',
+    saveGuestDetails: 'Save Details',
+    orderingAs: 'Guest:',
+    editGuest: 'Edit',
+    nameRequiredErr: 'Please enter your name (at least 2 characters).',
+    phoneRequiredErr: 'Please enter a valid 10-digit phone number.',
   },
   ta: {
     searchPlaceholder: 'உணவுகளைத் தேடுங்கள்...',
@@ -117,8 +134,27 @@ const UI_COPY = {
     savedLocallyToast:
       'இணையம் நிலையற்றது — ஆர்டர் சேமிக்கப்பட்டது, இணைப்பு திரும்பியதும் தானாக அனுப்பப்படும்.',
     syncedToastPrefix: 'சமையலறைக்கு அனுப்பப்பட்டது:',
+    checkInTitle: 'நல்வரவு! மேசை பதிவு',
+    checkInSubtitle: 'மெனுவைப் பார்க்கவும் ஆர்டர் செய்யவும் உங்கள் பெயர் மற்றும் கைபேசி எண்ணை உள்ளிடவும்.',
+    nameLabel: 'உங்கள் பெயர்',
+    namePlaceholder: 'எ.கா. கார்த்திக்',
+    phoneLabel: 'கைபேசி எண்',
+    phonePlaceholder: 'எ.கா. 98765 43210',
+    guestsLabel: 'விருந்தினர் எண்ணிக்கை (விருப்பம்)',
+    continueToMenu: 'மெனுவுக்குச் செல்லவும்',
+    saveGuestDetails: 'விவரங்களைச் சேமி',
+    orderingAs: 'விருந்தினர்:',
+    editGuest: 'மாற்று',
+    nameRequiredErr: 'தயவுசெய்து உங்கள் பெயரை உள்ளிடவும்.',
+    phoneRequiredErr: 'சரியான 10 இலக்க கைபேசி எண்ணை உள்ளிடவும்.',
   },
 } as const;
+
+interface GuestProfile {
+  name: string;
+  phone: string;
+  guestCount?: number;
+}
 
 export default function CustomerMenuPage() {
   const { tableId = '' } = useParams();
@@ -155,6 +191,12 @@ export default function CustomerMenuPage() {
   const [pendingOrders, setPendingOrders] = useState<QueuedOrder[]>([]);
   const [syncingQueue, setSyncingQueue] = useState(false);
   const [lastSyncedToken, setLastSyncedToken] = useState<string | null>(null);
+  const [guestProfile, setGuestProfile] = useState<GuestProfile | null>(null);
+  const [guestModalOpen, setGuestModalOpen] = useState(false);
+  const [guestNameInput, setGuestNameInput] = useState('');
+  const [guestPhoneInput, setGuestPhoneInput] = useState('');
+  const [guestCountInput, setGuestCountInput] = useState<number | undefined>(undefined);
+  const [guestFormError, setGuestFormError] = useState('');
   const syncLockRef = useRef(false);
 
   const queueScopeKey = tableId.trim() || 'default';
@@ -260,6 +302,42 @@ export default function CustomerMenuPage() {
       document.title = `${settings.name} — Digital Menu`;
     }
   }, [settings?.name]);
+
+  useEffect(() => {
+    if (!table) return;
+    try {
+      const tableGuestRaw =
+        localStorage.getItem(`kaveri_guest_${canonicalTableKey}`) ||
+        localStorage.getItem(`kaveri_guest_${queueScopeKey}`);
+      if (tableGuestRaw) {
+        const parsed = JSON.parse(tableGuestRaw) as GuestProfile;
+        if (parsed?.name?.trim() && parsed?.phone?.trim()) {
+          setGuestProfile(parsed);
+          setGuestNameInput(parsed.name);
+          setGuestPhoneInput(parsed.phone);
+          setGuestCountInput(parsed.guestCount);
+          setGuestModalOpen(false);
+          return;
+        }
+      }
+
+      const lastDeviceRaw = localStorage.getItem('kaveri_guest_profile');
+      if (lastDeviceRaw) {
+        const prev = JSON.parse(lastDeviceRaw) as GuestProfile;
+        setGuestNameInput(prev?.name || '');
+        setGuestPhoneInput(prev?.phone || '');
+        setGuestCountInput(prev?.guestCount);
+      } else {
+        setGuestNameInput('');
+        setGuestPhoneInput('');
+        setGuestCountInput(undefined);
+      }
+      setGuestProfile(null);
+      setGuestModalOpen(true);
+    } catch {
+      setGuestModalOpen(true);
+    }
+  }, [table, canonicalTableKey, queueScopeKey]);
 
   const copy = UI_COPY[lang];
 
@@ -442,8 +520,56 @@ export default function CustomerMenuPage() {
     setPendingOrders(removeQueuedOrder(queueScopeKey, reqId));
   };
 
+  const openGuestEditor = () => {
+    setGuestNameInput(guestProfile?.name || '');
+    setGuestPhoneInput(guestProfile?.phone || '');
+    setGuestCountInput(guestProfile?.guestCount);
+    setGuestFormError('');
+    setGuestModalOpen(true);
+  };
+
+  const handleGuestCheckInSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = guestNameInput.trim();
+    const cleanPhone = guestPhoneInput.trim();
+    const digitsOnly = cleanPhone.replace(/\D/g, '');
+
+    if (cleanName.length < 2) {
+      setGuestFormError(copy.nameRequiredErr);
+      return;
+    }
+    if (digitsOnly.length < 10 || digitsOnly.length > 15) {
+      setGuestFormError(copy.phoneRequiredErr);
+      return;
+    }
+
+    const nextProfile: GuestProfile = {
+      name: cleanName,
+      phone: cleanPhone,
+      guestCount: guestCountInput,
+    };
+    setGuestProfile(nextProfile);
+    setGuestFormError('');
+    setGuestModalOpen(false);
+
+    try {
+      const serialized = JSON.stringify(nextProfile);
+      localStorage.setItem(`kaveri_guest_${canonicalTableKey}`, serialized);
+      localStorage.setItem(`kaveri_guest_${queueScopeKey}`, serialized);
+      localStorage.setItem('kaveri_guest_profile', serialized);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const handlePlaceOrder = async () => {
     if (cart.length === 0 || submitting || !table) return;
+    if (!guestProfile?.name?.trim() || !guestProfile?.phone?.trim()) {
+      setDrawerOpen(false);
+      openGuestEditor();
+      return;
+    }
+
     setSubmitting(true);
     const activeTableCode = table.table_code || table.uniqueId || tableId;
     const orderLines = cart.map((c) => {
@@ -461,6 +587,9 @@ export default function CustomerMenuPage() {
         clientRequestId,
         tableId: activeTableCode,
         tableName: table.name,
+        customerName: guestProfile.name,
+        customerPhone: guestProfile.phone,
+        guestCount: guestProfile.guestCount,
         items: orderLines,
         specialInstructions: orderNotes,
         estimatedTotal: traySummary.grandTotal,
@@ -491,6 +620,9 @@ export default function CustomerMenuPage() {
     try {
       const order = await submitOrderToServer({
         tableId: activeTableCode,
+        customerName: guestProfile.name,
+        customerPhone: guestProfile.phone,
+        guestCount: guestProfile.guestCount,
         items: orderLines,
         specialInstructions: orderNotes,
         clientRequestId,
@@ -649,11 +781,27 @@ export default function CustomerMenuPage() {
               ) : null}
             </div>
 
-            {settings?.opening_hours ? (
-              <p className="hidden sm:block text-xs text-slate-500 whitespace-nowrap">
-                {table.name} <span className="font-mono">({resolvedTableCode})</span> · {settings.opening_hours}
-              </p>
-            ) : null}
+            <div className="flex items-center gap-2">
+              {guestProfile ? (
+                <button
+                  type="button"
+                  onClick={openGuestEditor}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#DED8CC] bg-white text-xs text-slate-700 hover:bg-stone-50 whitespace-nowrap"
+                >
+                  <User className="w-3.5 h-3.5 text-orange-700 shrink-0" />
+                  <span className="font-medium max-w-[120px] truncate">{guestProfile.name}</span>
+                  <span className="hidden md:inline font-mono text-[11px] text-slate-500">
+                    · {guestProfile.phone}
+                  </span>
+                  <Pencil className="w-3 h-3 text-slate-400 shrink-0" />
+                </button>
+              ) : null}
+              {settings?.opening_hours ? (
+                <p className="hidden sm:block text-xs text-slate-500 whitespace-nowrap">
+                  {table.name} <span className="font-mono">({resolvedTableCode})</span> · {settings.opening_hours}
+                </p>
+              ) : null}
+            </div>
           </div>
 
           <nav aria-label="Food categories" className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
@@ -1173,6 +1321,29 @@ export default function CustomerMenuPage() {
                   </div>
                 </div>
 
+                {guestProfile ? (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E6E2D8] bg-white px-3.5 py-2.5 text-xs">
+                    <div className="min-w-0 flex items-center gap-2 text-slate-700">
+                      <User className="w-3.5 h-3.5 text-orange-700 shrink-0" />
+                      <span className="truncate">
+                        <span className="text-slate-500">{copy.orderingAs}</span>{' '}
+                        <strong className="text-slate-900">{guestProfile.name}</strong> ·{' '}
+                        <span className="font-mono">{guestProfile.phone}</span>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        openGuestEditor();
+                      }}
+                      className="text-orange-700 font-semibold hover:underline shrink-0"
+                    >
+                      {copy.editGuest}
+                    </button>
+                  </div>
+                ) : null}
+
                 <button
                   type="button"
                   disabled={submitting}
@@ -1185,6 +1356,150 @@ export default function CustomerMenuPage() {
                 </button>
               </div>
             ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* QR Scan Guest Check-In Modal */}
+      {guestModalOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl border border-[#E6E2D8] bg-white shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 bg-[#FAF9F6] border-b border-[#E6E2D8] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {settings?.logo_url ? (
+                  <img
+                    src={settings.logo_url}
+                    alt={settings.name}
+                    referrerPolicy="no-referrer"
+                    className="w-9 h-9 rounded-lg object-cover border border-[#E6E2D8] shrink-0"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-lg bg-orange-700 text-white flex items-center justify-center shrink-0">
+                    <UtensilsCrossed className="w-4 h-4" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="font-['Fraunces'] text-base font-semibold text-slate-900 truncate">
+                    {lang === 'ta' ? settings?.tamil_name : settings?.name}
+                  </p>
+                  <p className="text-xs font-medium text-orange-800">
+                    {table.name} ({resolvedTableCode})
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setLang((l) => (l === 'en' ? 'ta' : 'en'))}
+                  className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[#DED8CC] bg-white text-xs font-medium text-slate-800 hover:bg-stone-50"
+                >
+                  <Globe className="w-3.5 h-3.5 text-orange-700" />
+                  {lang === 'en' ? 'தமிழ்' : 'EN'}
+                </button>
+                {guestProfile ? (
+                  <button
+                    type="button"
+                    onClick={() => setGuestModalOpen(false)}
+                    aria-label="Close"
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-stone-100"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            <form onSubmit={handleGuestCheckInSubmit} className="p-6 space-y-4">
+              <div>
+                <h2 className="font-['Fraunces'] text-xl font-semibold text-slate-950">
+                  {copy.checkInTitle}
+                </h2>
+                <p className="text-xs text-slate-600 mt-1">{copy.checkInSubtitle}</p>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {copy.nameLabel} *
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      required
+                      maxLength={80}
+                      value={guestNameInput}
+                      onChange={(e) => {
+                        setGuestNameInput(e.target.value);
+                        if (guestFormError) setGuestFormError('');
+                      }}
+                      placeholder={copy.namePlaceholder}
+                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2 rounded-xl border border-[#DED8CC] bg-[#FAF9F6] text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-600 focus:bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {copy.phoneLabel} *
+                  </label>
+                  <div className="relative">
+                    <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      required
+                      maxLength={24}
+                      value={guestPhoneInput}
+                      onChange={(e) => {
+                        setGuestPhoneInput(e.target.value);
+                        if (guestFormError) setGuestFormError('');
+                      }}
+                      placeholder={copy.phonePlaceholder}
+                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2 rounded-xl border border-[#DED8CC] bg-[#FAF9F6] text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-600 focus:bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 mb-1.5">
+                    <Users className="w-3.5 h-3.5 text-slate-500" />
+                    {copy.guestsLabel}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    {[1, 2, 3, 4, 5, 6].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setGuestCountInput((prev) => (prev === n ? undefined : n))}
+                        className={`flex-1 min-h-[38px] rounded-xl border text-xs font-semibold transition-colors ${
+                          guestCountInput === n
+                            ? 'bg-slate-900 border-slate-900 text-white'
+                            : 'bg-[#FAF9F6] border-[#DED8CC] text-slate-700 hover:bg-stone-100'
+                        }`}
+                      >
+                        {n === 6 ? '6+' : n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {guestFormError ? (
+                <p className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                  {guestFormError}
+                </p>
+              ) : null}
+
+              <button
+                type="submit"
+                className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-orange-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-orange-800 transition-colors"
+              >
+                <span>{guestProfile ? copy.saveGuestDetails : copy.continueToMenu}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </form>
           </div>
         </div>
       ) : null}

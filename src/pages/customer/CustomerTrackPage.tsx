@@ -322,6 +322,21 @@ export default function CustomerTrackPage() {
               <h1 className="font-['Fraunces'] text-2xl sm:text-3xl font-semibold text-slate-950 mt-1 tabular-nums">
                 {lang === 'ta' ? 'ஆர்டர்' : 'Order'} {order.order_number}
               </h1>
+              {order.customer_name || order.customer_phone ? (
+                <p className="text-xs text-slate-600 mt-1">
+                  {order.customer_name}
+                  {order.customer_phone ? (
+                    <span className="font-mono text-slate-500"> · {order.customer_phone}</span>
+                  ) : null}
+                  {order.guest_count ? (
+                    <span className="text-slate-500">
+                      {' '}
+                      · {order.guest_count === 6 ? '6+' : order.guest_count}{' '}
+                      {lang === 'ta' ? 'பேர்' : 'guests'}
+                    </span>
+                  ) : null}
+                </p>
+              ) : null}
             </div>
             <div className="text-left sm:text-right">
               <span

@@ -858,6 +858,8 @@ router.get('/orders', async (req, res) => {
           o.order_number.toLowerCase().includes(q) ||
           o.table_name_snapshot.toLowerCase().includes(q) ||
           (o.table_unique_id || '').toLowerCase().includes(q) ||
+          (o.customer_name || '').toLowerCase().includes(q) ||
+          (o.customer_phone || '').toLowerCase().includes(q) ||
           o.items.some(
             (i) =>
               i.name_en_snapshot.toLowerCase().includes(q) ||

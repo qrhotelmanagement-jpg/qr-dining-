@@ -147,6 +147,8 @@ export default function CashierPage() {
         o.table_name_snapshot.toLowerCase().includes(q) ||
         o.order_number.toLowerCase().includes(q) ||
         (o.table_unique_id || '').toLowerCase().includes(q) ||
+        (o.customer_name || '').toLowerCase().includes(q) ||
+        (o.customer_phone || '').toLowerCase().includes(q) ||
         (o.invoice?.invoice_number || '').toLowerCase().includes(q)
       );
     });
@@ -420,6 +422,12 @@ export default function CashierPage() {
                       <p className="font-mono text-[11px] text-slate-500 tabular-nums">
                         {o.order_number} · {totalQty} {totalQty === 1 ? 'dish' : 'dishes'}
                       </p>
+                      {o.customer_name || o.customer_phone ? (
+                        <p className="text-[11px] text-slate-600 truncate">
+                          {o.customer_name}
+                          {o.customer_phone ? ` · ${o.customer_phone}` : ''}
+                        </p>
+                      ) : null}
                       <p className="text-[11px] text-slate-500">
                         {statusBadgeLabel(o.overall_status)} ·{' '}
                         <span className={o.invoice ? 'text-slate-700 font-medium' : ''}>
@@ -481,6 +489,8 @@ export default function CashierPage() {
                     </div>
                     <p className="text-xs text-slate-500 mt-1">
                       Order <span className="font-mono text-slate-700">{selectedOrder.order_number}</span>
+                      {selectedOrder.customer_name ? ` · ${selectedOrder.customer_name}` : ''}
+                      {selectedOrder.customer_phone ? ` (${selectedOrder.customer_phone})` : ''}
                       {' · '}
                       {activeInvoice
                         ? `Bill ${activeInvoice.invoice_number} created ${formatDateTime(activeInvoice.created_at)}`
@@ -742,6 +752,12 @@ export default function CashierPage() {
                         {selectedOrder.table_name_snapshot}
                         {selectedOrder.table_unique_id ? ` · ${selectedOrder.table_unique_id}` : ''}
                       </p>
+                      {selectedOrder.customer_name || selectedOrder.customer_phone ? (
+                        <p>
+                          Guest: {selectedOrder.customer_name}
+                          {selectedOrder.customer_phone ? ` (${selectedOrder.customer_phone})` : ''}
+                        </p>
+                      ) : null}
                       <p>{formatDateTime(activeInvoice?.created_at || selectedOrder.created_at)}</p>
                     </div>
                   </div>

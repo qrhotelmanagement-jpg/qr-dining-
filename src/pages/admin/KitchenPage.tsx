@@ -249,6 +249,8 @@ export default function KitchenPage() {
         o.table_name_snapshot.toLowerCase().includes(q) ||
         o.order_number.toLowerCase().includes(q) ||
         (o.table_unique_id || '').toLowerCase().includes(q) ||
+        (o.customer_name || '').toLowerCase().includes(q) ||
+        (o.customer_phone || '').toLowerCase().includes(q) ||
         o.items.some((i) => i.name_en_snapshot.toLowerCase().includes(q))
       );
     });
@@ -314,6 +316,7 @@ export default function KitchenPage() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-bold text-slate-900">
                         {ord.table_name_snapshot}
+                        {ord.customer_name ? ` · ${ord.customer_name}` : ''}
                       </span>
                       <span className="font-mono text-xs text-slate-500">{ord.order_number}</span>
                     </div>
@@ -449,6 +452,7 @@ export default function KitchenPage() {
                     <p className="font-mono text-xs text-slate-500 mt-0.5 tabular-nums">
                       {order.order_number}
                       {order.table_unique_id ? ` · ${order.table_unique_id}` : ''}
+                      {order.customer_name ? ` · ${order.customer_name}` : ''}
                     </p>
                   </div>
 

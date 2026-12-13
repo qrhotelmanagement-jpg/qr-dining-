@@ -136,6 +136,9 @@ export interface OrderRecord {
   table_name_snapshot: string;
   table_code_snapshot?: string;
   table_unique_id?: string;
+  customer_name?: string;
+  customer_phone?: string;
+  guest_count?: number;
   subtotal: number;
   discount_amount: number;
   tax_percent_snapshot: number;

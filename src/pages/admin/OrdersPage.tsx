@@ -175,7 +175,7 @@ export default function OrdersPage() {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search order #, dish..."
+              placeholder="Search order #, guest, phone..."
               className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
             />
           </div>
@@ -215,6 +215,14 @@ export default function OrdersPage() {
                       <p className="font-medium text-slate-800">{o.table_name_snapshot}</p>
                       {o.table_unique_id ? (
                         <p className="font-mono text-[11px] text-slate-500 tabular-nums">{o.table_unique_id}</p>
+                      ) : null}
+                      {o.customer_name || o.customer_phone ? (
+                        <p className="text-[11px] text-slate-600 mt-0.5">
+                          <span className="font-medium text-slate-800">{o.customer_name}</span>
+                          {o.customer_phone ? (
+                            <span className="font-mono text-slate-500"> · {o.customer_phone}</span>
+                          ) : null}
+                        </p>
                       ) : null}
                     </td>
                     <td className="py-3 px-4 text-xs text-slate-700">
@@ -352,6 +360,17 @@ export default function OrdersPage() {
                 <h3 className="text-lg font-semibold text-slate-900 font-mono">
                   {selectedOrder.order_number}
                 </h3>
+                {selectedOrder.customer_name || selectedOrder.customer_phone ? (
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Guest: <strong className="text-slate-900">{selectedOrder.customer_name}</strong>
+                    {selectedOrder.customer_phone ? (
+                      <span className="font-mono text-slate-500"> · {selectedOrder.customer_phone}</span>
+                    ) : null}
+                    {selectedOrder.guest_count
+                      ? ` · ${selectedOrder.guest_count === 6 ? '6+' : selectedOrder.guest_count} guests`
+                      : ''}
+                  </p>
+                ) : null}
               </div>
               <button
                 type="button"

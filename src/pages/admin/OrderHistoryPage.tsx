@@ -59,7 +59,7 @@ export default function OrderHistoryPage() {
             type="search"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Order #, dish, table..."
+            placeholder="Order #, guest, phone, dish..."
             className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 text-xs"
           />
         </div>
@@ -142,6 +142,14 @@ export default function OrderHistoryPage() {
                       <p className="font-medium text-slate-800">{o.table_name_snapshot}</p>
                       {o.table_unique_id ? (
                         <p className="font-mono text-[11px] text-slate-500 tabular-nums">{o.table_unique_id}</p>
+                      ) : null}
+                      {o.customer_name || o.customer_phone ? (
+                        <p className="text-[11px] text-slate-600 mt-0.5">
+                          <span className="font-medium text-slate-800">{o.customer_name}</span>
+                          {o.customer_phone ? (
+                            <span className="font-mono text-slate-500"> · {o.customer_phone}</span>
+                          ) : null}
+                        </p>
                       ) : null}
                     </td>
                     <td className="py-3 px-4 text-xs text-slate-500 tabular-nums whitespace-nowrap">

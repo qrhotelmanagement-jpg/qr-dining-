@@ -225,6 +225,71 @@ function safeParseJson<T>(str: string, fallback: T): T {
   }
 }
 
+function encodeGuestIntoNotes(params: {
+  notes?: string;
+  customerName?: string;
+  customerPhone?: string;
+  guestCount?: number;
+}): string {
+  const cleanNotes = (params.notes || '').trim().slice(0, 400);
+  const name = (params.customerName || '').replace(/[\r\n|\[\]]/g, ' ').trim().slice(0, 80);
+  const phone = (params.customerPhone || '').replace(/[\r\n|\[\]]/g, ' ').trim().slice(0, 24);
+  const party =
+    typeof params.guestCount === 'number' && Number.isFinite(params.guestCount) && params.guestCount > 0
+      ? Math.min(30, Math.floor(params.guestCount))
+      : undefined;
+
+  if (!name && !phone && !party) return cleanNotes;
+
+  const parts: string[] = [];
+  if (name) parts.push(`Guest: ${name}`);
+  if (phone) parts.push(`Ph: ${phone}`);
+  if (party) parts.push(`Party: ${party}`);
+  const header = `[${parts.join(' | ')}]`;
+  return cleanNotes ? `${header}\n${cleanNotes}` : header;
+}
+
+function decodeGuestFromNotes(rawNotes?: string | null): {
+  customerName: string;
+  customerPhone: string;
+  guestCount?: number;
+  cleanNotes: string;
+} {
+  const raw = (rawNotes || '').trim();
+  if (!raw.startsWith('[')) {
+    return { customerName: '', customerPhone: '', cleanNotes: raw };
+  }
+
+  const endIdx = raw.indexOf(']');
+  if (endIdx === -1) {
+    return { customerName: '', customerPhone: '', cleanNotes: raw };
+  }
+
+  const tagContent = raw.slice(1, endIdx);
+  if (!tagContent.includes('Guest:') && !tagContent.includes('Ph:')) {
+    return { customerName: '', customerPhone: '', cleanNotes: raw };
+  }
+
+  let customerName = '';
+  let customerPhone = '';
+  let guestCount: number | undefined;
+
+  for (const segment of tagContent.split('|')) {
+    const trimmed = segment.trim();
+    if (trimmed.startsWith('Guest:')) {
+      customerName = trimmed.slice('Guest:'.length).trim();
+    } else if (trimmed.startsWith('Ph:')) {
+      customerPhone = trimmed.slice('Ph:'.length).trim();
+    } else if (trimmed.startsWith('Party:')) {
+      const parsed = Number(trimmed.slice('Party:'.length).trim());
+      if (Number.isInteger(parsed) && parsed > 0) guestCount = parsed;
+    }
+  }
+
+  const cleanNotes = raw.slice(endIdx + 1).trim();
+  return { customerName, customerPhone, guestCount, cleanNotes };
+}
+
 export async function hydrateOrders(orders: OrderRow[]) {
   if (orders.length === 0) return [];
   const sb = getSupabase();
@@ -274,6 +339,7 @@ export async function hydrateOrders(orders: OrderRow[]) {
       order.table_code_snapshot || tableRow?.table_code
     );
     const orderItems = itemsMap.get(oid) || [];
+    const guestMeta = decodeGuestFromNotes(order.special_instructions);
 
     return {
       ...order,
@@ -281,6 +347,10 @@ export async function hydrateOrders(orders: OrderRow[]) {
       table_id: Number(order.table_id),
       table_code_snapshot: resolvedTableCode,
       table_unique_id: resolvedTableCode,
+      customer_name: guestMeta.customerName,
+      customer_phone: guestMeta.customerPhone,
+      guest_count: guestMeta.guestCount,
+      special_instructions: guestMeta.cleanNotes,
       items: orderItems.map((item) => ({
         ...item,
         id: Number(item.id),
@@ -336,6 +406,9 @@ export async function generateNextInvoiceNumber(): Promise<string> {
 export async function createCustomerOrder(params: {
   tableId?: string;
   qrToken?: string;
+  customerName?: string;
+  customerPhone?: string;
+  guestCount?: number;
   items: { menuItemId: number; quantity: number; specialInstructions?: string }[];
   specialInstructions?: string;
   clientRequestId?: string;
@@ -460,7 +533,12 @@ export async function createCustomerOrder(params: {
       grand_total: grandTotal,
       overall_status: 'NEW',
       payment_status: 'Pending',
-      special_instructions: (params.specialInstructions || '').trim().slice(0, 400),
+      special_instructions: encodeGuestIntoNotes({
+        notes: params.specialInstructions,
+        customerName: params.customerName,
+        customerPhone: params.customerPhone,
+        guestCount: params.guestCount,
+      }),
       created_at: nowIso,
       updated_at: nowIso,
     })
