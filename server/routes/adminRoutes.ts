@@ -83,6 +83,7 @@ router.get('/dashboard', async (_req, res) => {
       { count: paidInvoicesCount, error: invCountErr },
       { data: activeTables, error: tablesErr },
       { data: allInvoices, error: allInvErr },
+      { count: outOfStockCount, error: stockErr },
     ] = await Promise.all([
       sb
         .from('orders')
@@ -99,6 +100,11 @@ router.get('/dashboard', async (_req, res) => {
         .eq('payment_status', 'Paid'),
       sb.from('tables').select('id, is_active').eq('is_archived', 0),
       sb.from('invoices').select('order_id'),
+      sb
+        .from('menu_items')
+        .select('id', { count: 'exact', head: true })
+        .eq('is_active', 1)
+        .eq('is_available', 0),
     ]);
 
     if (ordersErr) throw ordersErr;
@@ -106,6 +112,7 @@ router.get('/dashboard', async (_req, res) => {
     if (invCountErr) throw invCountErr;
     if (tablesErr) throw tablesErr;
     if (allInvErr) throw allInvErr;
+    if (stockErr) throw stockErr;
 
     const ordersList = allOrders || [];
     const totalOrders = ordersList.length;
@@ -170,6 +177,7 @@ router.get('/dashboard', async (_req, res) => {
         availableTables,
         occupiedTables: occupiedTables + billingPendingTables,
         billingPendingTables,
+        outOfStockCount: outOfStockCount ?? 0,
       },
       recentOrders,
     });

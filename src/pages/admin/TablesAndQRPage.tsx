@@ -199,16 +199,42 @@ export default function TablesAndQRPage({ mode }: { mode: 'tables' | 'qr' }) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
-        <div>
-          <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
-            {mode === 'qr' ? 'QR Code & Table Stand Studio' : 'Table Management'}
-          </h2>
-          <p className="text-sm text-slate-600 mt-0.5">
-            {mode === 'qr'
-              ? 'Generate, download PNGs, regenerate secure tokens, and print branded QR table tents.'
-              : 'Add dining tables, monitor live occupancy, and safely deactivate or archive tables.'}
-          </p>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 no-print">
+        <div className="space-y-2">
+          <div>
+            <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
+              {mode === 'qr' ? 'QR Code & Table Stand Studio' : 'Table Management'}
+            </h2>
+            <p className="text-sm text-slate-600 mt-0.5">
+              {mode === 'qr'
+                ? 'Generate, download PNGs, regenerate secure tokens, and print branded QR table tents.'
+                : 'Add dining tables, monitor live occupancy, and safely deactivate or archive tables.'}
+            </p>
+          </div>
+          <div className="inline-flex items-center gap-1 bg-white border border-slate-200 p-1 rounded-xl">
+            <Link
+              to="/admin/tables"
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                mode === 'tables' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Tables ({tables.length})
+            </Link>
+            <Link
+              to="/admin/qr"
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                mode === 'qr' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              QR Codes
+            </Link>
+            <Link
+              to="/admin/customer"
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900"
+            >
+              Customer Page
+            </Link>
+          </div>
         </div>
 
         <form onSubmit={handleCreate} className="flex items-center gap-2">

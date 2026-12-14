@@ -179,6 +179,7 @@ export interface DashboardMetrics {
   availableTables: number;
   occupiedTables: number;
   billingPendingTables: number;
+  outOfStockCount?: number;
 }
 
 export interface ReportsData {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Ban, CheckCircle2, Plus, Trash2, Upload } from 'lucide-react';
 import { DishImage } from '../../components/DishImage';
 import { useToast } from '../../context/ToastContext';
@@ -227,11 +228,30 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
   if (mode === 'categories') {
     return (
       <div className="space-y-6">
-        <div>
-          <h2 className="text-2xl font-semibold tracking-tight text-slate-900">Category Management</h2>
-          <p className="text-sm text-slate-600 mt-0.5">
-            Organize bilingual English and Tamil food sections and display ordering.
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-2xl font-semibold tracking-tight text-slate-900">Category Management</h2>
+            <p className="text-sm text-slate-600 mt-0.5">
+              Organize bilingual English and Tamil food sections and display ordering.
+            </p>
+          </div>
+          <div className="inline-flex items-center gap-1 bg-white border border-slate-200 p-1 rounded-xl self-start">
+            <Link
+              to="/admin/menu"
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900"
+            >
+              Dishes ({items.length})
+            </Link>
+            <span className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white">
+              Categories ({categories.length})
+            </span>
+            <Link
+              to="/admin/stock"
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900"
+            >
+              Stock
+            </Link>
+          </div>
         </div>
 
         <form onSubmit={saveCategory} className="rounded-xl border border-slate-200 bg-white p-5 grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
@@ -355,11 +375,30 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-semibold tracking-tight text-slate-900">Food Menu Management</h2>
-        <p className="text-sm text-slate-600 mt-0.5">
-          Manage bilingual dishes, INR prices, preparation durations, and real-time kitchen availability.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-semibold tracking-tight text-slate-900">Food Menu Management</h2>
+          <p className="text-sm text-slate-600 mt-0.5">
+            Manage bilingual dishes, INR prices, preparation durations, and real-time kitchen availability.
+          </p>
+        </div>
+        <div className="inline-flex items-center gap-1 bg-white border border-slate-200 p-1 rounded-xl self-start">
+          <span className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white">
+            Dishes ({items.length})
+          </span>
+          <Link
+            to="/admin/categories"
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900"
+          >
+            Categories ({categories.length})
+          </Link>
+          <Link
+            to="/admin/stock"
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900"
+          >
+            Stock
+          </Link>
+        </div>
       </div>
 
       {/* Add / Edit Dish Form */}

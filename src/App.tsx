@@ -13,6 +13,7 @@ import OrdersPage from './pages/admin/OrdersPage';
 import PaymentsPage from './pages/admin/PaymentsPage';
 import ReportsPage from './pages/admin/ReportsPage';
 import SettingsPage from './pages/admin/SettingsPage';
+import StockPage from './pages/admin/StockPage';
 import TablesAndQRPage from './pages/admin/TablesAndQRPage';
 import TakeAwayPage from './pages/admin/TakeAwayPage';
 import CustomerMenuPage from './pages/customer/CustomerMenuPage';
@@ -52,6 +53,7 @@ export default function App() {
               <Route path="customer" element={<CustomerPreviewPage />} />
               <Route path="categories" element={<CategoriesMenuPage mode="categories" />} />
               <Route path="menu" element={<CategoriesMenuPage mode="menu" />} />
+              <Route path="stock" element={<StockPage />} />
               <Route path="history" element={<OrderHistoryPage />} />
               <Route path="reports" element={<ReportsPage />} />
               <Route path="settings" element={<SettingsPage />} />
