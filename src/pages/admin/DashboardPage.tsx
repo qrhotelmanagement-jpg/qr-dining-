@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, RefreshCw, ShoppingBag } from 'lucide-react';
+import {
+  ArrowRight,
+  ChefHat,
+  ClipboardList,
+  Receipt,
+  RefreshCw,
+  ShoppingBag,
+  Smartphone,
+  UtensilsCrossed,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { DashboardMetrics, OrderRecord } from '../../types';
 import { apiFetch, formatDateTime, formatINR, statusBadgeLabel } from '../../utils/api';
@@ -67,14 +76,101 @@ export default function DashboardPage() {
   }
 
   const statBlocks = [
-    { label: "Today's Collected Revenue", value: formatINR(metrics.todayRevenue), note: 'Confirmed Paid only' },
-    { label: "Today's Orders", value: String(metrics.todayOrders), note: `${metrics.totalOrders} lifetime total` },
-    { label: 'New Orders Awaiting Approval', value: String(metrics.newOrders), note: 'Action needed in Orders', highlight: metrics.newOrders > 0 },
-    { label: 'Kitchen Queue (Accepted / Prep)', value: String(metrics.acceptedOrders + metrics.preparingOrders), note: `${metrics.readyOrders} ready to serve` },
-    { label: 'Completed Orders', value: String(metrics.completedOrders), note: `${metrics.paidInvoicesCount} paid invoices` },
-    { label: 'Pending Payments', value: formatINR(metrics.pendingPaymentsAmount), note: `${metrics.pendingPaymentsCount} unpaid orders` },
-    { label: 'Available Tables', value: `${metrics.availableTables} / ${metrics.totalTables}`, note: 'Ready for walk-ins' },
-    { label: 'Occupied / Billing Pending', value: String(metrics.occupiedTables), note: `${metrics.billingPendingTables} awaiting settlement` },
+    {
+      label: "Today's Collected Revenue",
+      value: formatINR(metrics.todayRevenue),
+      note: 'Confirmed Paid only',
+      to: '/admin/reports',
+    },
+    {
+      label: "Today's Orders",
+      value: String(metrics.todayOrders),
+      note: `${metrics.totalOrders} lifetime total`,
+      to: '/admin/history',
+    },
+    {
+      label: 'New Orders Awaiting Approval',
+      value: String(metrics.newOrders),
+      note: 'Action needed in Orders',
+      highlight: metrics.newOrders > 0,
+      to: '/admin/orders',
+    },
+    {
+      label: 'Kitchen Queue (Accepted / Prep)',
+      value: String(metrics.acceptedOrders + metrics.preparingOrders),
+      note: `${metrics.readyOrders} ready to serve`,
+      to: '/admin/kitchen',
+    },
+    {
+      label: 'Completed Orders',
+      value: String(metrics.completedOrders),
+      note: `${metrics.paidInvoicesCount} paid invoices`,
+      to: '/admin/history',
+    },
+    {
+      label: 'Pending Payments',
+      value: formatINR(metrics.pendingPaymentsAmount),
+      note: `${metrics.pendingPaymentsCount} unpaid orders`,
+      highlight: metrics.pendingPaymentsCount > 0,
+      to: '/admin/cashier',
+    },
+    {
+      label: 'Available Tables',
+      value: `${metrics.availableTables} / ${metrics.totalTables}`,
+      note: 'Ready for walk-ins',
+      to: '/admin/tables',
+    },
+    {
+      label: 'Occupied / Billing Pending',
+      value: String(metrics.occupiedTables),
+      note: `${metrics.billingPendingTables} awaiting settlement`,
+      to: '/admin/cashier',
+    },
+  ];
+
+  const quickActions = [
+    {
+      to: '/admin/takeaway',
+      title: 'Take Away Bill',
+      desc: 'Add dishes, pay & print parcel bill',
+      icon: ShoppingBag,
+      accent: 'bg-orange-600 text-white',
+    },
+    {
+      to: '/admin/orders',
+      title: metrics.newOrders > 0 ? `Orders (${metrics.newOrders} New)` : 'Incoming Orders',
+      desc: 'Accept or review table orders',
+      icon: ClipboardList,
+      accent: metrics.newOrders > 0 ? 'bg-amber-600 text-white' : 'bg-slate-900 text-white',
+    },
+    {
+      to: '/admin/kitchen',
+      title: 'Kitchen Queue',
+      desc: 'Mark dishes cooking or ready',
+      icon: ChefHat,
+      accent: 'bg-slate-900 text-white',
+    },
+    {
+      to: '/admin/cashier',
+      title: 'Cashier & Billing',
+      desc: 'Settle Cash / UPI & print bills',
+      icon: Receipt,
+      accent: 'bg-slate-900 text-white',
+    },
+    {
+      to: '/admin/customer',
+      title: 'Customer Menu',
+      desc: 'Open or preview table QR page',
+      icon: Smartphone,
+      accent: 'bg-slate-900 text-white',
+    },
+    {
+      to: '/admin/menu',
+      title: 'Menu & Photos',
+      desc: 'Update dishes, stock & food images',
+      icon: UtensilsCrossed,
+      accent: 'bg-slate-900 text-white',
+    },
   ];
 
   return (
@@ -114,21 +210,55 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* KPI Grid */}
+      {/* Quick Actions Launchpad */}
+      <section className="space-y-3">
+        <h3 className="text-sm font-semibold text-slate-800">Quick Actions</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+          {quickActions.map((action) => {
+            const Icon = action.icon;
+            return (
+              <Link
+                key={action.to}
+                to={action.to}
+                className="group rounded-xl border border-slate-200 bg-white p-4 flex flex-col justify-between gap-3 hover:border-orange-300 hover:shadow-xs transition-all"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${action.accent}`}
+                  >
+                    <Icon className="w-4 h-4" />
+                  </span>
+                  <ArrowRight className="w-4 h-4 text-slate-300 group-hover:text-orange-600 transition-colors" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-slate-900 leading-snug">{action.title}</p>
+                  <p className="text-xs text-slate-500 mt-0.5 leading-snug">{action.desc}</p>
+                </div>
+              </Link>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Clickable KPI Grid */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {statBlocks.map((s) => (
-          <div
+          <Link
             key={s.label}
-            className={`rounded-xl border p-5 bg-white ${
+            to={s.to}
+            className={`group rounded-xl border p-5 bg-white hover:border-slate-400 transition-colors block ${
               s.highlight ? 'border-orange-400' : 'border-slate-200'
             }`}
           >
-            <p className="text-xs font-medium text-slate-500">{s.label}</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-medium text-slate-500">{s.label}</p>
+              <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-slate-600 transition-colors shrink-0" />
+            </div>
             <p className="font-mono text-2xl font-semibold text-slate-950 mt-2 tabular-nums">
               {s.value}
             </p>
             <p className="text-xs text-slate-500 mt-1">{s.note}</p>
-          </div>
+          </Link>
         ))}
       </section>
 
@@ -142,7 +272,7 @@ export default function DashboardPage() {
         </div>
         {recentOrders.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500">
-            No orders placed yet. Open a table QR link from QR Management to place your first live order.
+            No orders placed yet. Open a table QR link from QR Management or create a Take Away bill.
           </div>
         ) : (
           <div className="overflow-x-auto">

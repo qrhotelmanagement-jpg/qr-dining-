@@ -17,6 +17,7 @@ import {
   User,
 } from 'lucide-react';
 import QRCode from 'qrcode';
+import { DishImage } from '../../components/DishImage';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import type { Category, MenuItem, OrderRecord, RestaurantSettings } from '../../types';
@@ -723,18 +724,13 @@ export default function TakeAwayPage() {
                       }`}
                     >
                       <div className="flex items-start gap-3">
-                        {item.image_url ? (
-                          <img
+                        <div className="w-16 h-16 rounded-xl overflow-hidden border border-slate-100 shrink-0 bg-stone-100">
+                          <DishImage
                             src={item.image_url}
                             alt={item.name_en}
-                            referrerPolicy="no-referrer"
-                            className="w-14 h-14 rounded-xl object-cover border border-slate-100 shrink-0"
+                            categoryName={item.category_name_en}
                           />
-                        ) : (
-                          <div className="w-14 h-14 rounded-xl bg-orange-50 text-orange-700 flex items-center justify-center shrink-0 text-xs font-bold">
-                            {item.name_en.slice(0, 2).toUpperCase()}
-                          </div>
-                        )}
+                        </div>
                         <div className="min-w-0 flex-1">
                           <h4 className="text-sm font-semibold text-slate-900 leading-snug line-clamp-2">
                             {item.name_en}

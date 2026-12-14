@@ -4,6 +4,7 @@ import { DishImage } from '../../components/DishImage';
 import { useToast } from '../../context/ToastContext';
 import type { Category, MenuItem } from '../../types';
 import { apiFetch, formatINR } from '../../utils/api';
+import { FOOD_PHOTO_PRESETS } from '../../utils/foodPhotos';
 
 export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'menu' }) {
   const { showToast } = useToast();
@@ -449,14 +450,17 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
             className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
           />
           <div className="flex gap-2">
+            <div className="w-10 h-10 rounded-lg overflow-hidden border border-slate-200 shrink-0 bg-stone-100">
+              <DishImage src={itemImg} alt={itemEn || 'Dish preview'} />
+            </div>
             <input
               type="text"
               value={itemImg}
               onChange={(e) => setItemImg(e.target.value)}
-              placeholder="Image URL or upload ->"
+              placeholder="Image URL, upload, or pick below"
               className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-xs"
             />
-            <label className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer flex items-center gap-1 text-xs font-medium text-slate-700">
+            <label className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer flex items-center gap-1 text-xs font-medium text-slate-700 shrink-0">
               <Upload className="w-3.5 h-3.5" />
               Upload
               <input
@@ -466,6 +470,37 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
                 onChange={(e) => e.target.files?.[0] && handleUpload(e.target.files[0], 'item')}
               />
             </label>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <p className="text-[11px] font-medium text-slate-600">
+            Quick Dish Photos (optional — click any photo to attach, or leave blank for auto-matched dish photo):
+          </p>
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+            {FOOD_PHOTO_PRESETS.map((preset) => {
+              const selected = itemImg === preset.url;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setItemImg(preset.url)}
+                  className={`flex items-center gap-2 pr-2.5 pl-1 py-1 rounded-xl border text-xs whitespace-nowrap shrink-0 transition-colors ${
+                    selected
+                      ? 'border-orange-600 bg-orange-50 text-orange-950 font-semibold'
+                      : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <img
+                    src={preset.url}
+                    alt={preset.label}
+                    referrerPolicy="no-referrer"
+                    className="w-7 h-7 rounded-lg object-cover shrink-0"
+                  />
+                  <span>{preset.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -540,7 +575,11 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
                   <td className="py-3 px-4">
                     <div className="flex items-center gap-3">
                       <div className="w-12 h-10 rounded-lg overflow-hidden bg-stone-100 shrink-0">
-                        <DishImage src={item.image_url} alt={item.name_en} />
+                        <DishImage
+                          src={item.image_url}
+                          alt={item.name_en}
+                          categoryName={item.category_name_en}
+                        />
                       </div>
                       <div>
                         <p className="font-semibold text-slate-900">{item.name_en}</p>

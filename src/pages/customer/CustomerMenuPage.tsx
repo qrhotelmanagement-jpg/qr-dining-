@@ -24,6 +24,7 @@ import { DishImage } from '../../components/DishImage';
 import { useToast } from '../../context/ToastContext';
 import type { Category, Language, MenuItem, OrderRecord, RestaurantSettings } from '../../types';
 import { ApiError, apiFetch, formatINR, formatTimeOnly } from '../../utils/api';
+import { HERO_DINING_IMAGE } from '../../utils/foodPhotos';
 import {
   enqueueOrder,
   flushOrderQueue,
@@ -197,6 +198,8 @@ export default function CustomerMenuPage() {
   const [guestPhoneInput, setGuestPhoneInput] = useState('');
   const [guestCountInput, setGuestCountInput] = useState<number | undefined>(undefined);
   const [guestFormError, setGuestFormError] = useState('');
+  const [popularOnly, setPopularOnly] = useState(false);
+  const [detailDish, setDetailDish] = useState<MenuItem | null>(null);
   const syncLockRef = useRef(false);
 
   const queueScopeKey = tableId.trim() || 'default';
@@ -365,6 +368,7 @@ export default function CustomerMenuPage() {
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
       if (activeCategory !== 'all' && item.category_id !== activeCategory) return false;
+      if (popularOnly && item.is_popular !== 1 && item.is_recommended !== 1) return false;
       if (!q) return true;
       return (
         item.name_en.toLowerCase().includes(q) ||
@@ -373,7 +377,7 @@ export default function CustomerMenuPage() {
         item.description_ta.toLowerCase().includes(q)
       );
     });
-  }, [items, activeCategory, search]);
+  }, [items, activeCategory, popularOnly, search]);
 
   const highlightedItems = useMemo(
     () => items.filter((i) => i.is_available === 1 && (i.is_popular === 1 || i.is_recommended === 1)).slice(0, 4),
@@ -807,14 +811,29 @@ export default function CustomerMenuPage() {
           <nav aria-label="Food categories" className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
             <button
               type="button"
-              onClick={() => setActiveCategory('all')}
+              onClick={() => {
+                setActiveCategory('all');
+                setPopularOnly(false);
+              }}
               className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                activeCategory === 'all'
+                activeCategory === 'all' && !popularOnly
                   ? 'bg-slate-900 text-white'
                   : 'bg-white border border-[#E6E2D8] text-slate-700 hover:bg-stone-50'
               }`}
             >
               {copy.allCategories} ({items.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setPopularOnly((v) => !v)}
+              className={`inline-flex items-center gap-1 min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                popularOnly
+                  ? 'bg-orange-700 text-white'
+                  : 'bg-white border border-[#E6E2D8] text-slate-700 hover:bg-stone-50'
+              }`}
+            >
+              <Sparkles className="w-3 h-3" />
+              {lang === 'ta' ? 'பிரபலம்' : 'Popular'}
             </button>
             {categories.map((cat) => {
               const count = categoryCounts.get(cat.id) || 0;
@@ -823,7 +842,10 @@ export default function CustomerMenuPage() {
                 <button
                   key={cat.id}
                   type="button"
-                  onClick={() => setActiveCategory(cat.id)}
+                  onClick={() => {
+                    setActiveCategory(cat.id);
+                    setPopularOnly(false);
+                  }}
                   className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     activeCategory === cat.id
                       ? 'bg-slate-900 text-white'
@@ -839,6 +861,44 @@ export default function CustomerMenuPage() {
       </div>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 space-y-7">
+        {/* Inviting Restaurant Welcome Banner with Food Photography */}
+        <section className="relative rounded-2xl overflow-hidden border border-[#E6E2D8] bg-slate-900 text-white min-h-[140px] sm:min-h-[172px] flex items-end">
+          <img
+            src={HERO_DINING_IMAGE}
+            alt={settings?.name || 'Restaurant Dining'}
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/50 to-black/20" />
+          <div className="relative z-10 w-full p-4 sm:p-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-orange-300">
+                {table.name} · {resolvedTableCode}
+                {settings?.opening_hours ? ` · ${settings.opening_hours}` : ''}
+              </p>
+              <h1 className="font-['Fraunces'] text-xl sm:text-3xl font-semibold text-white leading-tight">
+                {lang === 'ta' ? settings?.tamil_name : settings?.name}
+              </h1>
+              <p className="text-xs sm:text-sm text-stone-200 max-w-xl">
+                {lang === 'ta'
+                  ? 'புதியதாக சமைக்கப்பட்ட உணவுகளைத் தேர்ந்தெடுத்து உங்கள் மேசையிலிருந்தே ஆர்டர் செய்யுங்கள்.'
+                  : 'Freshly prepared dishes served hot to your table. Tap any dish to view details or add to tray.'}
+              </p>
+            </div>
+            {guestProfile ? (
+              <button
+                type="button"
+                onClick={openGuestEditor}
+                className="self-start sm:self-end inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 backdrop-blur-md border border-white/25 text-xs font-medium text-white hover:bg-white/25 transition-colors whitespace-nowrap"
+              >
+                <User className="w-3.5 h-3.5 text-orange-300" />
+                <span>{guestProfile.name}</span>
+                <Pencil className="w-3 h-3 opacity-80" />
+              </button>
+            ) : null}
+          </div>
+        </section>
+
         {/* Active Order Quick Access Card */}
         {lastTrackedToken ? (
           <Link
@@ -936,17 +996,27 @@ export default function CustomerMenuPage() {
             <div className="flex sm:grid sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-1">
               {highlightedItems.map((item) => {
                 const qty = cartQtyMap.get(item.id) || 0;
+                const cat = categories.find((c) => c.id === item.category_id);
                 return (
                   <div
                     key={`hl-${item.id}`}
                     className="w-60 sm:w-auto shrink-0 rounded-2xl border border-[#E6E2D8] bg-white overflow-hidden flex flex-col justify-between"
                   >
-                    <div className="aspect-[4/3] bg-stone-100 overflow-hidden relative">
-                      <DishImage src={item.image_url} alt={item.name_en} />
+                    <button
+                      type="button"
+                      onClick={() => setDetailDish(item)}
+                      className="aspect-[4/3] w-full bg-stone-100 overflow-hidden relative block text-left group"
+                    >
+                      <DishImage
+                        src={item.image_url}
+                        alt={item.name_en}
+                        categoryName={cat?.name_en}
+                        className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
+                      />
                       <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-white/95 text-[11px] font-semibold text-orange-800 shadow-xs">
                         {item.is_recommended ? copy.recommendedTag : copy.popularTag}
                       </span>
-                    </div>
+                    </button>
                     <div className="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
                       <div>
                         <h3 className="text-sm font-semibold text-slate-900 leading-snug">
@@ -1050,10 +1120,19 @@ export default function CustomerMenuPage() {
                       qty > 0 ? 'border-orange-300 ring-1 ring-orange-200/70' : 'border-[#E6E2D8]'
                     } ${!available ? 'opacity-65' : ''}`}
                   >
-                    {/* Dish Photo: side thumbnail on mobile, full aspect card on larger screens */}
-                    <div className="w-28 sm:w-full aspect-square sm:aspect-[4/3] bg-stone-100 overflow-hidden shrink-0">
-                      <DishImage src={item.image_url} alt={item.name_en} />
-                    </div>
+                    {/* Dish Photo: crisp square thumbnail on mobile, full 4:3 card on larger screens */}
+                    <button
+                      type="button"
+                      onClick={() => setDetailDish(item)}
+                      className="w-28 h-28 sm:h-auto sm:w-full sm:aspect-[4/3] bg-stone-100 overflow-hidden shrink-0 block text-left group"
+                    >
+                      <DishImage
+                        src={item.image_url}
+                        alt={item.name_en}
+                        categoryName={cat?.name_en}
+                        className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
+                      />
+                    </button>
 
                     <div className="p-3.5 sm:p-5 flex-1 flex flex-col justify-between gap-2.5 min-w-0">
                       <div className="space-y-1">
@@ -1209,19 +1288,29 @@ export default function CustomerMenuPage() {
                     {cart.map((line) => {
                       const dish = itemMap.get(line.menuItemId);
                       if (!dish) return null;
+                      const dishCat = categories.find((c) => c.id === dish.category_id);
                       return (
                         <div key={line.menuItemId} className="py-4 space-y-2.5">
                           <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <p className="text-sm font-semibold text-slate-900">
-                                {lang === 'ta' ? dish.name_ta : dish.name_en}
-                              </p>
-                              <p className="font-mono text-xs text-slate-500 tabular-nums mt-0.5">
-                                {formatINR(dish.price)} × {line.quantity} ={' '}
-                                <span className="text-slate-900 font-semibold">
-                                  {formatINR(dish.price * line.quantity)}
-                                </span>
-                              </p>
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-12 h-12 rounded-xl overflow-hidden bg-stone-100 border border-[#E6E2D8] shrink-0">
+                                <DishImage
+                                  src={dish.image_url}
+                                  alt={dish.name_en}
+                                  categoryName={dishCat?.name_en}
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-slate-900 truncate">
+                                  {lang === 'ta' ? dish.name_ta : dish.name_en}
+                                </p>
+                                <p className="font-mono text-xs text-slate-500 tabular-nums mt-0.5">
+                                  {formatINR(dish.price)} × {line.quantity} ={' '}
+                                  <span className="text-slate-900 font-semibold">
+                                    {formatINR(dish.price * line.quantity)}
+                                  </span>
+                                </p>
+                              </div>
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button
@@ -1500,6 +1589,93 @@ export default function CustomerMenuPage() {
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
+          </div>
+        </div>
+      ) : null}
+      {/* Dish Photo & Detail Quick-View Modal */}
+      {detailDish ? (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-sm sm:p-4"
+          onClick={() => setDetailDish(null)}
+        >
+          <div
+            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-[#E6E2D8] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="aspect-[4/3] w-full bg-stone-100 relative overflow-hidden">
+              <DishImage
+                src={detailDish.image_url}
+                alt={detailDish.name_en}
+                categoryName={categories.find((c) => c.id === detailDish.category_id)?.name_en}
+              />
+              <button
+                type="button"
+                onClick={() => setDetailDish(null)}
+                aria-label="Close dish preview"
+                className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/95 text-slate-800 shadow-sm flex items-center justify-center hover:bg-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div className="space-y-1">
+                <p className="text-xs text-slate-500">
+                  {categories.find((c) => c.id === detailDish.category_id)?.[
+                    lang === 'ta' ? 'name_ta' : 'name_en'
+                  ] || ''}{' '}
+                  · ~{detailDish.prep_duration_mins} {copy.prepEst}
+                </p>
+                <h3 className="font-['Fraunces'] text-xl font-semibold text-slate-950">
+                  {lang === 'ta' ? detailDish.name_ta : detailDish.name_en}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {lang === 'ta' ? detailDish.name_en : detailDish.name_ta}
+                </p>
+                {(lang === 'ta' ? detailDish.description_ta : detailDish.description_en) ? (
+                  <p className="text-sm text-slate-600 leading-relaxed pt-1">
+                    {lang === 'ta' ? detailDish.description_ta : detailDish.description_en}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="flex items-center justify-between gap-4 pt-3 border-t border-[#F0ECE2]">
+                <span className="font-mono text-lg font-bold text-slate-950 tabular-nums">
+                  {formatINR(detailDish.price)}
+                </span>
+                {(cartQtyMap.get(detailDish.id) || 0) === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      addOne(detailDish);
+                      setDetailDish(null);
+                    }}
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-orange-700 text-white text-sm font-semibold hover:bg-orange-800 transition-colors"
+                  >
+                    + {copy.add}
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2 bg-[#FAF9F6] border border-orange-200 rounded-xl p-1">
+                    <button
+                      type="button"
+                      onClick={() => decrementOne(detailDish.id)}
+                      className="w-9 h-9 flex items-center justify-center rounded-lg bg-white text-slate-800"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                    <span className="w-6 text-center font-mono text-sm font-bold tabular-nums">
+                      {cartQtyMap.get(detailDish.id) || 0}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => addOne(detailDish)}
+                      className="w-9 h-9 flex items-center justify-center rounded-lg bg-orange-700 text-white"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       ) : null}
