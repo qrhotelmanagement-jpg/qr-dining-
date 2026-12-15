@@ -226,3 +226,19 @@ export interface SalesAiInsights {
   nextSteps: string[];
   questionAnswer: string;
 }
+
+export interface TableAlert {
+  id: string;
+  tableId: number;
+  tableName: string;
+  tableCode: string;
+  type: 'WAITER' | 'BILL';
+  customerName: string;
+  trackingToken: string;
+  note: string;
+  status: 'OPEN' | 'ACKNOWLEDGED';
+  createdAt: string;
+  acknowledgedAt: string | null;
+  acknowledgedBy: string | null;
+}
+

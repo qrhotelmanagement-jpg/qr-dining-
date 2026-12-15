@@ -24,9 +24,11 @@ import {
 import {
   broadcastOrderUpdate,
   broadcastPaymentUpdate,
+  broadcastTableAlert,
   broadcastTableUpdate,
   getIO,
 } from '../sockets/index.ts';
+import { acknowledgeTableAlert, listOpenTableAlerts } from '../services/tableAlertService.ts';
 import { GeminiServiceError, generateSalesAiInsights } from '../services/geminiService.ts';
 
 const router = Router();
@@ -2227,6 +2229,26 @@ router.patch('/settings', async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save settings.' });
   }
+});
+
+/* ---------------- TABLE SERVICE ALERTS (CALL WAITER / REQUEST BILL) ---------------- */
+router.get('/table-alerts', (_req, res) => {
+  res.json({ alerts: listOpenTableAlerts() });
+});
+
+router.patch('/table-alerts/:id/acknowledge', (req: AuthenticatedRequest, res) => {
+  const alertId = req.params.id?.trim();
+  if (!alertId) {
+    res.status(400).json({ error: 'Alert ID is required.' });
+    return;
+  }
+  const updated = acknowledgeTableAlert(alertId, req.admin?.name || 'Admin');
+  if (!updated) {
+    res.status(404).json({ error: 'Table request not found.' });
+    return;
+  }
+  broadcastTableAlert(updated as unknown as Record<string, unknown>, 'table:alert-resolved');
+  res.json({ alert: updated });
 });
 
 export default router;

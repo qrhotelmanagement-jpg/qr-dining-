@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BarChart3,
   BellRing,
+  Check,
   ChefHat,
   ClipboardList,
   CreditCard,
@@ -28,8 +29,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import type { DashboardMetrics, OrderRecord, RestaurantSettings } from '../types';
-import { apiFetch } from '../utils/api';
+import type { DashboardMetrics, OrderRecord, RestaurantSettings, TableAlert } from '../types';
+import { apiFetch, formatTimeOnly } from '../utils/api';
 import {
   bindAudioUnlockListeners,
   isOrderSoundEnabled,
@@ -178,10 +179,12 @@ export default function AdminLayout() {
   });
   const [restaurantSettings, setRestaurantSettings] = useState<RestaurantSettings | null>(null);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isOrderSoundEnabled());
+  const [tableAlerts, setTableAlerts] = useState<TableAlert[]>([]);
 
   const knownOrderIdsRef = useRef<Set<number> | null>(null);
   const knownOrderItemCountsRef = useRef<Map<number, number>>(new Map());
   const alertedOrderIdsRef = useRef<Set<number>>(new Set());
+  const alertedTableCallIdsRef = useRef<Set<string>>(new Set());
   const quickJumpInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -256,9 +259,45 @@ export default function AdminLayout() {
     [showToast, soundEnabled]
   );
 
+  const notifyTableAlert = useCallback(
+    (alert: TableAlert) => {
+      if (alertedTableCallIdsRef.current.has(alert.id)) return;
+      alertedTableCallIdsRef.current.add(alert.id);
+      const guestPart = alert.customerName ? ` (${alert.customerName})` : '';
+      showToast(
+        alert.type === 'BILL'
+          ? `${alert.tableName}${guestPart} requested the bill!`
+          : `${alert.tableName}${guestPart} is calling a waiter!`,
+        'info'
+      );
+      if (soundEnabled) {
+        void playOrderArrivalChime();
+      }
+    },
+    [showToast, soundEnabled]
+  );
+
   const syncDashboardState = useCallback(
     (detectNewOrders: boolean) => {
       if (!admin) return;
+      apiFetch<{ alerts: TableAlert[] }>('/api/admin/table-alerts')
+        .then((res) => {
+          const openAlerts = res.alerts || [];
+          setTableAlerts(openAlerts);
+          if (detectNewOrders) {
+            for (const al of openAlerts) {
+              if (!alertedTableCallIdsRef.current.has(al.id)) {
+                notifyTableAlert(al);
+              }
+            }
+          } else {
+            for (const al of openAlerts) {
+              alertedTableCallIdsRef.current.add(al.id);
+            }
+          }
+        })
+        .catch(() => {});
+
       apiFetch<{ metrics: DashboardMetrics; recentOrders?: OrderRecord[] }>('/api/admin/dashboard')
         .then((d) => {
           setBadgeCounts({
@@ -316,7 +355,7 @@ export default function AdminLayout() {
         })
         .catch(() => {});
     },
-    [admin, notifyNewOrder, notifyItemsAdded, showToast]
+    [admin, notifyNewOrder, notifyItemsAdded, notifyTableAlert, showToast]
   );
 
   useEffect(() => {
@@ -385,20 +424,42 @@ export default function AdminLayout() {
     const onSettingsSocket = (nextSettings: RestaurantSettings) => {
       if (nextSettings) setRestaurantSettings(nextSettings);
     };
+    const onTableAlert = (alert: TableAlert) => {
+      setTableAlerts((prev) => [alert, ...prev.filter((a) => a.id !== alert.id)]);
+      notifyTableAlert(alert);
+    };
+    const onTableAlertResolved = (alert: TableAlert) => {
+      setTableAlerts((prev) => prev.filter((a) => a.id !== alert.id));
+    };
 
     socket.on('order:new', onNewOrder);
     socket.on('order:items-added', onItemsAdded);
     socket.on('order:updated', onOrderUpdated);
     socket.on('payment:updated', onPaymentUpdated);
     socket.on('settings:updated', onSettingsSocket);
+    socket.on('table:alert', onTableAlert);
+    socket.on('table:alert-resolved', onTableAlertResolved);
     return () => {
       socket.off('order:new', onNewOrder);
       socket.off('order:items-added', onItemsAdded);
       socket.off('order:updated', onOrderUpdated);
       socket.off('payment:updated', onPaymentUpdated);
       socket.off('settings:updated', onSettingsSocket);
+      socket.off('table:alert', onTableAlert);
+      socket.off('table:alert-resolved', onTableAlertResolved);
     };
-  }, [socket, notifyNewOrder, notifyItemsAdded, syncDashboardState]);
+  }, [socket, notifyNewOrder, notifyItemsAdded, notifyTableAlert, syncDashboardState]);
+
+  const handleAcknowledgeAlert = async (alertId: string) => {
+    setTableAlerts((prev) => prev.filter((a) => a.id !== alertId));
+    try {
+      await apiFetch(`/api/admin/table-alerts/${encodeURIComponent(alertId)}/acknowledge`, {
+        method: 'PATCH',
+      });
+    } catch {
+      syncDashboardState(false);
+    }
+  };
 
   const filteredQuickJump = useMemo(() => {
     const q = quickJumpQuery.trim().toLowerCase();
@@ -817,7 +878,59 @@ export default function AdminLayout() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-6">
+          {tableAlerts.length > 0 ? (
+            <section
+              aria-live="polite"
+              className="rounded-xl border border-orange-300 bg-orange-50 px-4 py-3 space-y-2 no-print"
+            >
+              {tableAlerts.map((alert) => (
+                <div
+                  key={alert.id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-white rounded-lg border border-orange-200 px-3.5 py-2.5"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-8 h-8 rounded-lg bg-orange-600 text-white flex items-center justify-center shrink-0">
+                      {alert.type === 'BILL' ? (
+                        <Receipt className="w-4 h-4" />
+                      ) : (
+                        <BellRing className="w-4 h-4" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+                        {alert.type === 'BILL'
+                          ? `${alert.tableName} requested the bill`
+                          : `${alert.tableName} called a waiter`}
+                        {alert.customerName ? ` · ${alert.customerName}` : ''}
+                      </p>
+                      <p className="text-[11px] text-slate-500 font-mono">
+                        {alert.tableCode} · {formatTimeOnly(alert.createdAt)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {alert.type === 'BILL' ? (
+                      <Link
+                        to="/admin/cashier"
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                      >
+                        Open Cashier
+                      </Link>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => handleAcknowledgeAlert(alert.id)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      Done
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </section>
+          ) : null}
           <Outlet />
         </main>
       </div>

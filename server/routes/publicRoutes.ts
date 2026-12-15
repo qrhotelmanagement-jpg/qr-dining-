@@ -10,7 +10,8 @@ import {
   formatTableUniqueId,
   hydrateOrderByTrackingToken,
 } from '../services/orderService.ts';
-import { broadcastOrderUpdate, broadcastTableUpdate } from '../sockets/index.ts';
+import { broadcastOrderUpdate, broadcastTableAlert, broadcastTableUpdate } from '../sockets/index.ts';
+import { createTableAlert } from '../services/tableAlertService.ts';
 
 const router = Router();
 
@@ -319,9 +320,60 @@ router.get('/orders/track/:trackingToken', async (req, res) => {
         tableRow && tableRow.is_active === 1 && tableRow.is_archived === 0
           ? formatTableUniqueId(order.table_id, tableRow.table_code)
           : '',
+      serverNow: new Date().toISOString(),
     });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load order tracking.' });
+  }
+});
+
+const tableAlertSchema = z.object({
+  tableId: z.string().trim().min(1).max(128),
+  type: z.enum(['WAITER', 'BILL']),
+  customerName: z.string().trim().max(80).optional().default(''),
+  trackingToken: z.string().trim().max(128).optional().default(''),
+  note: z.string().trim().max(200).optional().default(''),
+});
+
+router.post('/table-alert', orderLimiter, async (req, res) => {
+  const parsed = tableAlertSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid table service request.' });
+    return;
+  }
+
+  try {
+    const table = await findTableByIdentifier(parsed.data.tableId);
+    if (!table || table.is_archived === 1 || table.is_active !== 1) {
+      res.status(404).json({ error: 'Active table not found for this QR code.' });
+      return;
+    }
+
+    const tableCode = formatTableUniqueId(Number(table.id), table.table_code);
+    const { alert, deduplicated } = createTableAlert({
+      tableId: Number(table.id),
+      tableName: table.name,
+      tableCode,
+      type: parsed.data.type,
+      customerName: parsed.data.customerName,
+      trackingToken: parsed.data.trackingToken,
+      note: parsed.data.note,
+    });
+
+    if (!deduplicated) {
+      broadcastTableAlert(alert as unknown as Record<string, unknown>, 'table:alert');
+    }
+
+    res.status(deduplicated ? 200 : 201).json({
+      alert,
+      deduplicated,
+      message:
+        parsed.data.type === 'BILL'
+          ? `Bill requested for ${table.name}.`
+          : `Waiter called to ${table.name}.`,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to send request to staff.' });
   }
 });
 

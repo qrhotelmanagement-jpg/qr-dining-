@@ -17,6 +17,7 @@ export function DishImage({
 }: DishImageProps) {
   const [primaryFailed, setPrimaryFailed] = useState(false);
   const [fallbackFailed, setFallbackFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   const trimmedSrc = (src || '').trim();
   const fallbackPhoto = matchFoodPhoto(alt, categoryName);
@@ -24,6 +25,7 @@ export function DishImage({
   useEffect(() => {
     setPrimaryFailed(false);
     setFallbackFailed(false);
+    setLoaded(false);
   }, [trimmedSrc, alt, categoryName]);
 
   const activeSrc = trimmedSrc && !primaryFailed ? trimmedSrc : fallbackPhoto;
@@ -42,19 +44,30 @@ export function DishImage({
   }
 
   return (
-    <img
-      src={activeSrc}
-      alt={alt}
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      onError={() => {
-        if (trimmedSrc && !primaryFailed) {
-          setPrimaryFailed(true);
-        } else {
-          setFallbackFailed(true);
-        }
-      }}
-      className={className}
-    />
+    <div className="relative w-full h-full overflow-hidden bg-stone-200/70">
+      {!loaded ? (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-r from-stone-200/80 via-stone-100/90 to-stone-200/80 animate-pulse"
+        />
+      ) : null}
+      <img
+        src={activeSrc}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onLoad={() => setLoaded(true)}
+        onError={() => {
+          setLoaded(false);
+          if (trimmedSrc && !primaryFailed) {
+            setPrimaryFailed(true);
+          } else {
+            setFallbackFailed(true);
+          }
+        }}
+        className={`${className} transition-opacity duration-200 ${loaded ? 'opacity-100' : 'opacity-0'}`}
+      />
+    </div>
   );
 }

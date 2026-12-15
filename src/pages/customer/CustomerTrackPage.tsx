@@ -2,41 +2,52 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  BellRing,
+  Check,
   CheckCircle2,
   ChefHat,
+  ClipboardCheck,
   Clock,
-  Globe,
+  Flame,
   PlusCircle,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Utensils,
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { useToast } from '../../context/ToastContext';
 import type { Language, OrderRecord, RestaurantSettings } from '../../types';
-import { apiFetch, formatCountdown, formatDateTime, formatElapsed, formatINR, formatTimeOnly, statusBadgeLabel } from '../../utils/api';
+import {
+  apiFetch,
+  formatCountdown,
+  formatDateTime,
+  formatElapsed,
+  formatINR,
+  formatTimeOnly,
+  statusBadgeLabel,
+} from '../../utils/api';
+import { saveRecentOrderSnapshot } from '../../utils/recentOrders';
 
-const STEPS = [
-  { key: 'NEW', en: 'Order Placed', ta: 'ஆர்டர் அனுப்பப்பட்டது' },
-  { key: 'ACCEPTED', en: 'Accepted', ta: 'ஏற்கப்பட்டது' },
-  { key: 'PREPARING', en: 'Cooking', ta: 'தயாராகிறது' },
-  { key: 'READY', en: 'Ready', ta: 'தயார்' },
-  { key: 'COMPLETED', en: 'Served', ta: 'பரிமாறப்பட்டது' },
+const VISUAL_STEPS = [
+  { key: 'RECEIVED', en: 'Received', ta: 'பெறப்பட்டது', icon: ClipboardCheck },
+  { key: 'COOKING', en: 'Cooking', ta: 'சமைக்கிறது', icon: Flame },
+  { key: 'READY', en: 'Ready', ta: 'தயார்', icon: ChefHat },
+  { key: 'SERVED', en: 'Served', ta: 'பரிமாறப்பட்டது', icon: Utensils },
 ] as const;
 
 function stepIndexForStatus(status: OrderRecord['overall_status']): number {
   switch (status) {
     case 'NEW':
-      return 0;
     case 'ACCEPTED':
-      return 1;
+      return 0;
     case 'PREPARING':
     case 'PARTIAL_READY':
-      return 2;
+      return 1;
     case 'READY':
-      return 3;
+      return 2;
     case 'COMPLETED':
-      return 4;
+      return 3;
     default:
       return 0;
   }
@@ -48,16 +59,21 @@ export default function CustomerTrackPage() {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const routeState = (location.state as { qrToken?: string; tableId?: string } | null) || null;
-  const isVercelHost = typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
+  const isVercelHost =
+    typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
 
   const [order, setOrder] = useState<OrderRecord | null>(null);
   const [settings, setSettings] = useState<RestaurantSettings | null>(null);
+  const [tableQrFromServer, setTableQrFromServer] = useState('');
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [socketOnline, setSocketOnline] = useState(false);
   const [realtimeSupported, setRealtimeSupported] = useState(!isVercelHost);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [nowMs, setNowMs] = useState(Date.now());
+  const [callingType, setCallingType] = useState<'WAITER' | 'BILL' | null>(null);
+  const [waiterSentAt, setWaiterSentAt] = useState<number | null>(null);
+  const [billSentAt, setBillSentAt] = useState<number | null>(null);
   const [lang, setLang] = useState<Language>(() => {
     try {
       return localStorage.getItem('kaveri_lang') === 'ta' ? 'ta' : 'en';
@@ -77,6 +93,7 @@ export default function CustomerTrackPage() {
   const resolvedQrToken = useMemo(() => {
     if (order?.table_unique_id) return order.table_unique_id;
     if (order?.table_code_snapshot) return order.table_code_snapshot;
+    if (tableQrFromServer) return tableQrFromServer;
     if (routeState?.qrToken) return routeState.qrToken;
     if (routeState?.tableId) return routeState.tableId;
     try {
@@ -84,7 +101,7 @@ export default function CustomerTrackPage() {
     } catch {
       return '';
     }
-  }, [order, routeState, trackingToken]);
+  }, [order, tableQrFromServer, routeState, trackingToken]);
 
   const fetchOrder = useCallback(async () => {
     if (!trackingToken) return;
@@ -92,13 +109,38 @@ export default function CustomerTrackPage() {
       const data = await apiFetch<{
         order: OrderRecord;
         settings: RestaurantSettings;
-        serverNow: string;
+        tableQrToken?: string;
+        serverNow?: string;
       }>(`/api/public/orders/track/${encodeURIComponent(trackingToken)}`);
       setOrder(data.order);
       setSettings(data.settings);
+      if (data.tableQrToken) setTableQrFromServer(data.tableQrToken);
       setErrorMsg('');
       if (data.serverNow) {
         setClockOffsetMs(new Date(data.serverNow).getTime() - Date.now());
+      }
+      if (data.order?.items?.length) {
+        const keys = [
+          data.order.table_unique_id || '',
+          data.order.table_code_snapshot || '',
+          data.tableQrToken || '',
+        ].filter(Boolean);
+        if (keys.length > 0) {
+          saveRecentOrderSnapshot(keys, {
+            orderNumber: data.order.order_number,
+            trackingToken: data.order.tracking_token,
+            placedAt: data.order.created_at,
+            items: data.order.items
+              .filter((i) => i.menu_item_id !== null)
+              .map((i) => ({
+                menuItemId: Number(i.menu_item_id),
+                nameEn: i.name_en_snapshot,
+                nameTa: i.name_ta_snapshot,
+                quantity: i.quantity,
+                price: i.unit_price_snapshot,
+              })),
+          });
+        }
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to locate order.');
@@ -138,7 +180,7 @@ export default function CustomerTrackPage() {
           return;
         }
       } catch {
-        // proceed with socket attempt if health check fails transiently
+        // proceed with socket attempt
       }
 
       if (!active) return;
@@ -188,10 +230,72 @@ export default function CustomerTrackPage() {
     return () => clearInterval(poll);
   }, [trackingToken, socketOnline, fetchOrder]);
 
+  const handleTableAlert = async (type: 'WAITER' | 'BILL') => {
+    if (!order || callingType) return;
+    const targetTable = resolvedQrToken || String(order.table_id);
+    setCallingType(type);
+    try {
+      await apiFetch('/api/public/table-alert', {
+        method: 'POST',
+        body: JSON.stringify({
+          tableId: targetTable,
+          type,
+          customerName: order.customer_name || '',
+          trackingToken: order.tracking_token,
+        }),
+      });
+      if (type === 'WAITER') {
+        setWaiterSentAt(Date.now());
+        showToast(
+          lang === 'ta'
+            ? `${order.table_name_snapshot}-க்கு பணியாளர் அழைக்கப்பட்டார்.`
+            : `Waiter called for ${order.table_name_snapshot}.`,
+          'success'
+        );
+      } else {
+        setBillSentAt(Date.now());
+        showToast(
+          lang === 'ta'
+            ? `${order.table_name_snapshot}-க்கு பில் கோரிக்கை அனுப்பப்பட்டது.`
+            : `Bill requested for ${order.table_name_snapshot}. Staff will bring your bill shortly.`,
+          'success'
+        );
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to send request.', 'error');
+    } finally {
+      setCallingType(null);
+    }
+  };
+
+  const handleOrderAgain = () => {
+    if (!order || !resolvedQrToken) return;
+    const validItems = order.items.filter((i) => i.menu_item_id !== null);
+    if (validItems.length === 0) return;
+
+    const cartLines = validItems.map((i) => ({
+      menuItemId: Number(i.menu_item_id),
+      quantity: Math.min(50, Math.max(1, i.quantity)),
+      specialInstructions: i.special_instructions || '',
+    }));
+
+    try {
+      localStorage.setItem(`kaveri_cart_${resolvedQrToken}`, JSON.stringify(cartLines));
+    } catch {
+      // ignore
+    }
+    showToast(
+      lang === 'ta' ? 'உணவுகள் உங்கள் தட்டில் சேர்க்கப்பட்டன.' : 'Items added to your tray.',
+      'success'
+    );
+    navigate(`/customer/${encodeURIComponent(resolvedQrToken)}?openTray=1`);
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen bg-[#FAF9F6] p-6 max-w-3xl mx-auto space-y-5">
-        <div className="h-24 rounded-2xl bg-stone-200/70 animate-pulse" />
+        <div className="h-14 rounded-xl bg-stone-200/70 animate-pulse" />
+        <div className="h-44 rounded-2xl bg-stone-200/70 animate-pulse" />
         <div className="h-64 rounded-2xl bg-stone-200/60 animate-pulse" />
       </div>
     );
@@ -219,11 +323,18 @@ export default function CustomerTrackPage() {
   }
 
   const activeStepIndex = stepIndexForStatus(order.overall_status);
+  const maxEstimatedPrepMins = order.items.reduce(
+    (max, item) => Math.max(max, item.prep_duration_mins || 10),
+    10
+  );
+  const waiterCooldownActive = Boolean(waiterSentAt && nowMs - waiterSentAt < 20_000);
+  const billCooldownActive = Boolean(billSentAt && nowMs - billSentAt < 20_000);
+
   const statusHint = (() => {
     if (lang === 'ta') {
       switch (order.overall_status) {
         case 'NEW':
-          return 'உங்கள் ஆர்டர் சமையலறைக்கு அனுப்பப்பட்டுள்ளது. உறுதிப்படுத்தலுக்காக காத்திருக்கிறது.';
+          return 'உங்கள் ஆர்டர் பெறப்பட்டது. சமையலறை உறுதிப்படுத்தலுக்காக காத்திருக்கிறது.';
         case 'ACCEPTED':
           return 'ஆர்டர் ஏற்கப்பட்டது! விரைவில் சமைக்கத் தொடங்கப்படும்.';
         case 'PREPARING':
@@ -234,14 +345,14 @@ export default function CustomerTrackPage() {
         case 'COMPLETED':
           return order.payment_status === 'Paid'
             ? 'பரிமாறப்பட்டு கட்டணம் செலுத்தப்பட்டது. நன்றி!'
-            : 'உணவு பரிமாறப்பட்டது! கட்டணம் செலுத்த பில்லிங் கவுண்டரை அணுகவும்.';
+            : 'உணவு பரிமாறப்பட்டது! பில் தேவைப்பட்டால் கீழே கேட்கலாம்.';
         default:
           return '';
       }
     }
     switch (order.overall_status) {
       case 'NEW':
-        return 'Order sent! Waiting for the kitchen desk to confirm.';
+        return 'Order received! Waiting for the kitchen desk to confirm.';
       case 'ACCEPTED':
         return 'Order confirmed! Chefs will start cooking shortly.';
       case 'PREPARING':
@@ -252,7 +363,7 @@ export default function CustomerTrackPage() {
       case 'COMPLETED':
         return order.payment_status === 'Paid'
           ? 'Served and paid. Thank you for dining with us!'
-          : 'All dishes served! Enjoy your meal — settle your bill when ready to leave.';
+          : 'All dishes served! Tap Request bill below when ready to settle.';
       default:
         return '';
     }
@@ -261,8 +372,8 @@ export default function CustomerTrackPage() {
   return (
     <div className="min-h-screen bg-[#FAF9F6] text-slate-900 pb-16">
       <header className="bg-white border-b border-[#E6E2D8] sticky top-0 z-20">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
-          <div className="min-w-0 flex items-center gap-2.5">
+        <div className="max-w-3xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2.5">
+          <div className="min-w-0 flex items-center gap-2">
             {resolvedQrToken ? (
               <Link
                 to={
@@ -276,12 +387,13 @@ export default function CustomerTrackPage() {
                 <span>{lang === 'ta' ? 'மெனு' : 'Menu'}</span>
               </Link>
             ) : null}
-            <p className="font-['Fraunces'] text-base sm:text-lg font-semibold text-slate-900 truncate">
+            <p className="font-['Fraunces'] text-sm sm:text-lg font-semibold text-slate-900 truncate">
               {lang === 'ta' ? settings?.tamil_name : settings?.name || 'Order Status'}
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <span className="inline-flex items-center gap-1 text-xs text-slate-600 mr-0.5">
               <span
                 className={`w-2 h-2 rounded-full ${
                   socketOnline ? 'bg-emerald-600' : realtimeSupported ? 'bg-amber-500' : 'bg-emerald-600'
@@ -292,14 +404,35 @@ export default function CustomerTrackPage() {
                 {socketOnline ? 'Live' : realtimeSupported ? 'Syncing' : 'Auto-refresh'}
               </span>
             </span>
-            <button
-              type="button"
-              onClick={() => setLang((l) => (l === 'en' ? 'ta' : 'en'))}
-              className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border border-[#DED8CC] bg-[#FAF9F6] text-xs font-medium text-slate-800 hover:bg-stone-100"
+
+            {/* Explicit English | தமிழ் Language Switch */}
+            <div
+              role="group"
+              aria-label="Language switch"
+              className="inline-flex items-center rounded-lg border border-[#DED8CC] bg-[#FAF9F6] p-0.5"
             >
-              <Globe className="w-3.5 h-3.5 text-orange-700" />
-              {lang === 'en' ? 'தமிழ்' : 'EN'}
-            </button>
+              <button
+                type="button"
+                aria-pressed={lang === 'en'}
+                onClick={() => setLang('en')}
+                className={`px-2 py-1 rounded-md text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
+                  lang === 'en' ? 'bg-slate-900 text-white' : 'text-slate-700'
+                }`}
+              >
+                English
+              </button>
+              <button
+                type="button"
+                aria-pressed={lang === 'ta'}
+                onClick={() => setLang('ta')}
+                className={`px-2 py-1 rounded-md text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
+                  lang === 'ta' ? 'bg-slate-900 text-white' : 'text-slate-700'
+                }`}
+              >
+                தமிழ்
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => {
@@ -315,8 +448,8 @@ export default function CustomerTrackPage() {
         </div>
       </header>
 
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 pt-6 space-y-5">
-        {/* Order Hero Summary */}
+      <main className="max-w-3xl mx-auto px-3 sm:px-6 pt-5 space-y-5">
+        {/* Order Hero & Visual 4-Stage Stepper */}
         <section className="rounded-2xl border border-[#E6E2D8] bg-white p-5 sm:p-6 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
             <div>
@@ -343,6 +476,7 @@ export default function CustomerTrackPage() {
                 </p>
               ) : null}
             </div>
+
             <div className="text-left sm:text-right">
               <span
                 className={`inline-block px-2.5 py-1 rounded-lg text-xs font-semibold ${
@@ -376,74 +510,176 @@ export default function CustomerTrackPage() {
               <p>{order.rejection_reason || 'Please ask your table server for assistance.'}</p>
             </div>
           ) : (
-            <div className="pt-1">
-              <div className="grid grid-cols-5 gap-2">
-                {STEPS.map((step, idx) => {
-                  const completed = activeStepIndex >= idx;
-                  const current = activeStepIndex === idx;
-                  return (
-                    <div key={step.key} className="space-y-1.5">
-                      <div
-                        className={`h-2 rounded-full transition-colors ${
-                          completed ? 'bg-orange-700' : 'bg-stone-200'
-                        }`}
-                      />
-                      <p
-                        className={`text-[11px] sm:text-xs font-medium ${
-                          current ? 'text-orange-800 font-semibold' : completed ? 'text-slate-800' : 'text-slate-400'
-                        }`}
-                      >
-                        {lang === 'ta' ? step.ta : step.en}
-                      </p>
-                    </div>
-                  );
-                })}
+            <div className="space-y-4 pt-1">
+              {/* Visual Status Stepper: Received -> Cooking -> Ready -> Served */}
+              <div className="relative">
+                <div className="grid grid-cols-4 gap-2 relative">
+                  {VISUAL_STEPS.map((step, idx) => {
+                    const Icon = step.icon;
+                    const reached = activeStepIndex >= idx;
+                    const completed =
+                      activeStepIndex > idx || (idx === 3 && order.overall_status === 'COMPLETED');
+                    const isCurrent = activeStepIndex === idx && !completed;
+                    return (
+                      <div key={step.key} className="flex flex-col items-center text-center relative">
+                        {idx < VISUAL_STEPS.length - 1 ? (
+                          <div
+                            aria-hidden="true"
+                            className={`hidden xs:block absolute top-5 left-[55%] right-[-45%] h-0.5 ${
+                              activeStepIndex > idx ? 'bg-orange-700' : 'bg-stone-200'
+                            }`}
+                          />
+                        ) : null}
+                        <div
+                          className={`relative z-10 w-10 h-10 rounded-full flex items-center justify-center border-2 transition-colors ${
+                            completed
+                              ? 'bg-emerald-700 border-emerald-700 text-white'
+                              : isCurrent
+                                ? 'bg-orange-700 border-orange-700 text-white shadow-sm'
+                                : reached
+                                  ? 'bg-orange-100 border-orange-700 text-orange-800'
+                                  : 'bg-white border-stone-200 text-slate-400'
+                          }`}
+                        >
+                          {completed ? <Check className="w-4 h-4" /> : <Icon className="w-4 h-4" />}
+                        </div>
+                        <p
+                          className={`mt-2 text-xs font-semibold ${
+                            isCurrent
+                              ? 'text-orange-800'
+                              : reached
+                                ? 'text-slate-900'
+                                : 'text-slate-400'
+                          }`}
+                        >
+                          {lang === 'ta' ? step.ta : step.en}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-              {order.estimated_ready_at &&
-              order.overall_status !== 'READY' &&
-              order.overall_status !== 'COMPLETED' ? (
-                <div className="mt-4 pt-4 border-t border-[#F0ECE2] flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
-                    <Clock className="w-4 h-4 text-orange-700" />
-                    {lang === 'ta' ? 'மதிப்பிடப்பட்ட நேரம்:' : 'Estimated completion:'}{' '}
-                    {formatTimeOnly(order.estimated_ready_at)} (
-                    <span className="font-mono tabular-nums text-orange-700">
+
+              {/* Estimated Time Bar */}
+              {order.overall_status !== 'READY' && order.overall_status !== 'COMPLETED' ? (
+                <div className="rounded-xl bg-orange-50/70 border border-orange-200/80 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-2 font-semibold text-slate-900">
+                    <Clock className="w-4 h-4 text-orange-700 shrink-0" />
+                    {order.estimated_ready_at ? (
+                      <>
+                        {lang === 'ta' ? 'மதிப்பிடப்பட்ட நேரம்:' : 'Estimated ready:'}{' '}
+                        {formatTimeOnly(order.estimated_ready_at)}
+                      </>
+                    ) : (
+                      <>
+                        {lang === 'ta' ? 'மதிப்பிடப்பட்ட சமையல் நேரம்:' : 'Estimated kitchen prep:'}{' '}
+                        ~{maxEstimatedPrepMins} min
+                      </>
+                    )}
+                  </span>
+                  {order.estimated_ready_at ? (
+                    <span className="font-mono font-bold text-orange-800 tabular-nums">
                       {formatCountdown(order.estimated_ready_at, nowMs)}
                     </span>
-                    )
+                  ) : null}
+                </div>
+              ) : order.completed_at ? (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 flex items-center gap-2 text-xs font-medium text-emerald-900">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>
+                    {lang === 'ta' ? 'நிறைவு நேரம்:' : 'Served at'}{' '}
+                    {formatTimeOnly(order.completed_at)}
                   </span>
                 </div>
               ) : null}
             </div>
           )}
 
+          {/* Call Waiter & Request Bill Buttons */}
+          {order.overall_status !== 'REJECTED' ? (
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={callingType !== null || waiterCooldownActive}
+                onClick={() => handleTableAlert('WAITER')}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-[#DED8CC] bg-[#FAF9F6] text-xs sm:text-sm font-semibold text-slate-800 hover:bg-stone-100 disabled:opacity-60 transition-colors"
+              >
+                {waiterCooldownActive ? (
+                  <Check className="w-4 h-4 text-emerald-700" />
+                ) : (
+                  <BellRing className="w-4 h-4 text-orange-700" />
+                )}
+                <span>
+                  {waiterCooldownActive
+                    ? lang === 'ta'
+                      ? 'பணியாளர் அழைக்கப்பட்டார்'
+                      : 'Waiter notified'
+                    : lang === 'ta'
+                      ? 'பணியாளரை அழைக்க'
+                      : 'Call waiter'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={callingType !== null || billCooldownActive || order.payment_status === 'Paid'}
+                onClick={() => handleTableAlert('BILL')}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-[#DED8CC] bg-[#FAF9F6] text-xs sm:text-sm font-semibold text-slate-800 hover:bg-stone-100 disabled:opacity-60 transition-colors"
+              >
+                {billCooldownActive ? (
+                  <Check className="w-4 h-4 text-emerald-700" />
+                ) : (
+                  <Receipt className="w-4 h-4 text-slate-700" />
+                )}
+                <span>
+                  {order.payment_status === 'Paid'
+                    ? lang === 'ta'
+                      ? 'கட்டணம் முடிந்தது'
+                      : 'Bill Paid'
+                    : billCooldownActive
+                      ? lang === 'ta'
+                        ? 'பில் கேட்கப்பட்டது'
+                        : 'Bill requested'
+                      : lang === 'ta'
+                        ? 'பில் கேட்க'
+                        : 'Request bill'}
+                </span>
+              </button>
+            </div>
+          ) : null}
+
+          {/* Add to Same Bill & Order Again Actions */}
           {resolvedQrToken ? (
-            order.payment_status === 'Pending' && order.overall_status !== 'REJECTED' ? (
-              <div className="space-y-2">
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              {order.payment_status === 'Pending' && order.overall_status !== 'REJECTED' ? (
                 <Link
                   to={`/customer/${resolvedQrToken}?addTo=${encodeURIComponent(order.tracking_token)}`}
-                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-orange-700 text-white text-sm font-semibold hover:bg-orange-800 transition-colors"
+                  className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-orange-700 text-white text-sm font-semibold hover:bg-orange-800 transition-colors"
                 >
                   <PlusCircle className="w-4 h-4" />
                   {lang === 'ta'
-                    ? 'இந்த பில்லில் மேலும் உணவுகள் சேர்க்கவும்'
+                    ? 'இந்த பில்லில் மேலும் சேர்க்கவும்'
                     : 'Add More Dishes to This Bill'}
                 </Link>
-                <p className="text-[11px] text-center text-slate-500">
-                  {lang === 'ta'
-                    ? `நீங்கள் சேர்க்கும் புதிய உணவுகள் இதே பில் (${order.order_number}) உடன் இணைக்கப்படும்.`
-                    : `Any extra dishes you order will be added directly to bill ${order.order_number}.`}
-                </p>
-              </div>
-            ) : (
-              <Link
-                to={`/customer/${resolvedQrToken}`}
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 transition-colors"
+              ) : (
+                <Link
+                  to={`/customer/${resolvedQrToken}`}
+                  className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 transition-colors"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  {lang === 'ta' ? 'புதிய ஆர்டர் செய்க' : 'Start New Order'}
+                </Link>
+              )}
+
+              <button
+                type="button"
+                onClick={handleOrderAgain}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[#DED8CC] bg-white text-slate-900 text-sm font-semibold hover:bg-stone-50 transition-colors shrink-0"
               >
-                <PlusCircle className="w-4 h-4" />
-                {lang === 'ta' ? 'புதிய ஆர்டர் செய்க' : 'Start New Order'}
-              </Link>
-            )
+                <RotateCcw className="w-4 h-4 text-orange-700" />
+                {lang === 'ta' ? 'மீண்டும் ஆர்டர் செய்க' : 'Order again'}
+              </button>
+            </div>
           ) : null}
         </section>
 
@@ -456,7 +692,9 @@ export default function CustomerTrackPage() {
                 {lang === 'ta' ? 'உணவுகளின் நிலை' : 'Dish-by-Dish Progress'}
               </h2>
             </div>
-            <span className="text-xs font-mono text-slate-500 tabular-nums">{order.items.length} items</span>
+            <span className="text-xs font-mono text-slate-500 tabular-nums">
+              {order.items.length} items
+            </span>
           </div>
 
           <div className="divide-y divide-[#F0ECE2]">
@@ -465,7 +703,10 @@ export default function CustomerTrackPage() {
               const isReady = item.dish_status === 'Ready' || item.dish_status === 'Served';
 
               return (
-                <div key={item.id} className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div
+                  key={item.id}
+                  className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-xs font-semibold text-orange-800 tabular-nums">
@@ -483,8 +724,8 @@ export default function CustomerTrackPage() {
                     ) : null}
                     {isPreparing && item.estimated_ready_at ? (
                       <p className="text-xs text-slate-600 tabular-nums">
-                        {lang === 'ta' ? 'தொடங்கியது' : 'Started'} {formatTimeOnly(item.prep_started_at)} ·{' '}
-                        <span className="font-mono">{formatElapsed(item.prep_started_at, nowMs)}</span> ·{' '}
+                        {lang === 'ta' ? 'தொடங்கியது' : 'Started'} {formatTimeOnly(item.prep_started_at)}{' '}
+                        · <span className="font-mono">{formatElapsed(item.prep_started_at, nowMs)}</span> ·{' '}
                         <span className="font-mono font-medium text-orange-700">
                           {formatCountdown(item.estimated_ready_at, nowMs)}
                         </span>
@@ -494,9 +735,7 @@ export default function CustomerTrackPage() {
                         {item.dish_status} at {formatTimeOnly(item.ready_at)}
                       </p>
                     ) : (
-                      <p className="text-xs text-slate-500">
-                        ~{item.prep_duration_mins} min prep
-                      </p>
+                      <p className="text-xs text-slate-500">~{item.prep_duration_mins} min prep</p>
                     )}
                   </div>
 
@@ -510,7 +749,11 @@ export default function CustomerTrackPage() {
                             : 'text-slate-600'
                       }`}
                     >
-                      {isReady ? <CheckCircle2 className="w-4 h-4" /> : <Utensils className="w-3.5 h-3.5" />}
+                      {isReady ? (
+                        <CheckCircle2 className="w-4 h-4" />
+                      ) : (
+                        <Utensils className="w-3.5 h-3.5" />
+                      )}
                       {item.dish_status}
                     </span>
                     <span className="font-mono text-sm text-slate-800 tabular-nums">
@@ -551,9 +794,12 @@ export default function CustomerTrackPage() {
             {order.service_charge_percent_snapshot > 0 ? (
               <div className="flex justify-between text-slate-600">
                 <span>
-                  {lang === 'ta' ? 'சேவை கட்டணம்' : 'Service Charge'} ({order.service_charge_percent_snapshot}%)
+                  {lang === 'ta' ? 'சேவை கட்டணம்' : 'Service Charge'} ({order.service_charge_percent_snapshot}
+                  %)
                 </span>
-                <span className="font-mono tabular-nums">{formatINR(order.service_charge_amount)}</span>
+                <span className="font-mono tabular-nums">
+                  {formatINR(order.service_charge_amount)}
+                </span>
               </div>
             ) : null}
             <div className="flex justify-between text-base font-bold text-slate-950 pt-2 border-t border-[#E6E2D8]">

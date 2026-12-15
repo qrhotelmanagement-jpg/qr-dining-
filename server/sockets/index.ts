@@ -94,3 +94,12 @@ export function broadcastPaymentUpdate(order: { tracking_token: string } & Recor
     ioInstance.to(`track:${order.tracking_token}`).emit('payment:updated', order);
   }
 }
+
+export function broadcastTableAlert(
+  alert: Record<string, unknown>,
+  eventName: 'table:alert' | 'table:alert-resolved' = 'table:alert'
+): void {
+  if (!ioInstance) return;
+  ioInstance.to('admin').emit(eventName, alert);
+}
+
