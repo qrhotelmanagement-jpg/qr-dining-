@@ -51,6 +51,16 @@ router.get('/setup-status', async (_req, res) => {
       });
       return;
     }
+    if (tempAuthBypass) {
+      res.json({
+        needsSetup: false,
+        hasEnvPasscode,
+        tempAuthBypass: true,
+        realtime: !process.env.VERCEL,
+        dbSetupRequired: false,
+      });
+      return;
+    }
     if (lowerMsg.includes('unregistered api key') || lowerMsg.includes('invalid api key')) {
       res.status(503).json({
         error:
@@ -68,6 +78,13 @@ router.post('/temp-session', authLimiter, async (_req, res) => {
     return;
   }
 
+  let payload = {
+    adminId: 0,
+    email: 'admin@kaveri.com',
+    name: 'Restaurant Owner',
+    role: 'owner',
+  };
+
   try {
     const { data: adminRow } = await getSupabase()
       .from('admins')
@@ -77,19 +94,19 @@ router.post('/temp-session', authLimiter, async (_req, res) => {
       .limit(1)
       .maybeSingle();
 
-    const payload = adminRow
-      ? {
-          adminId: Number(adminRow.id),
-          email: adminRow.email,
-          name: adminRow.name,
-          role: adminRow.role,
-        }
-      : { adminId: 0, email: 'temp-admin@local', name: 'Temporary Admin', role: 'owner' };
-
-    res.json({ token: signAdminToken(payload), admin: payload });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to issue temporary session.' });
+    if (adminRow) {
+      payload = {
+        adminId: Number(adminRow.id),
+        email: adminRow.email,
+        name: adminRow.name,
+        role: adminRow.role,
+      };
+    }
+  } catch {
+    // fallback to temporary owner session if Supabase lookup fails
   }
+
+  res.json({ token: signAdminToken(payload), admin: payload });
 });
 
 const claimSchema = z.object({

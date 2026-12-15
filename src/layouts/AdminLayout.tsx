@@ -154,7 +154,8 @@ function getInitials(name?: string): string {
 }
 
 export default function AdminLayout() {
-  const { admin, authLoading, socket, socketConnected, realtimeSupported, logout } = useAuth();
+  const { admin, authLoading, tempAuthBypass, socket, socketConnected, realtimeSupported, logout } =
+    useAuth();
   const { showToast } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
@@ -722,15 +723,17 @@ export default function AdminLayout() {
             >
               <Settings className="w-[18px] h-[18px]" />
             </Link>
-            <button
-              type="button"
-              onClick={logout}
-              title={`Sign Out (${admin.name})`}
-              aria-label="Sign Out"
-              className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800/80 transition-colors"
-            >
-              <LogOut className="w-[18px] h-[18px]" />
-            </button>
+            {!tempAuthBypass ? (
+              <button
+                type="button"
+                onClick={logout}
+                title={`Sign Out (${admin.name})`}
+                aria-label="Sign Out"
+                className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800/80 transition-colors"
+              >
+                <LogOut className="w-[18px] h-[18px]" />
+              </button>
+            ) : null}
           </div>
         ) : (
           <div className="flex items-center justify-between gap-2 px-1 py-1">
@@ -757,15 +760,17 @@ export default function AdminLayout() {
               >
                 <Settings className="w-4 h-4" />
               </Link>
-              <button
-                type="button"
-                onClick={logout}
-                title="Sign Out"
-                aria-label="Sign Out"
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
+              {!tempAuthBypass ? (
+                <button
+                  type="button"
+                  onClick={logout}
+                  title="Sign Out"
+                  aria-label="Sign Out"
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              ) : null}
             </div>
           </div>
         )}

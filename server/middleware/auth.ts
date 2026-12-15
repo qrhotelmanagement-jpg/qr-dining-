@@ -6,7 +6,8 @@ import { getSupabase } from '../config/supabase.ts';
 const EPHEMERAL_JWT_SECRET = crypto.randomBytes(32).toString('hex');
 
 export function isTempAuthBypassEnabled(): boolean {
-  return process.env.TEMP_SKIP_ADMIN_AUTH?.trim().toLowerCase() === 'true';
+  // Temporarily bypass admin email/password login per user request until re-enabled
+  return true;
 }
 
 export function getJwtSecret(): string {
@@ -76,16 +77,26 @@ export async function requireAdmin(
   next: NextFunction
 ): Promise<void> {
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Authentication required' });
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    const admin = await verifyAdminToken(token);
+    if (admin) {
+      req.admin = admin;
+      next();
+      return;
+    }
+  }
+
+  if (isTempAuthBypassEnabled()) {
+    req.admin = {
+      adminId: 0,
+      email: 'admin@kaveri.com',
+      name: 'Restaurant Owner',
+      role: 'owner',
+    };
+    next();
     return;
   }
-  const token = authHeader.slice(7).trim();
-  const admin = await verifyAdminToken(token);
-  if (!admin) {
-    res.status(401).json({ error: 'Invalid or expired session token' });
-    return;
-  }
-  req.admin = admin;
-  next();
+
+  res.status(401).json({ error: authHeader ? 'Invalid or expired session token' : 'Authentication required' });
 }

@@ -194,6 +194,15 @@ export default function AdminLoginPage() {
                 {submitting ? 'Opening Console...' : 'Enter Admin Console'}
               </button>
             </div>
+          ) : !checking && error && !needsSetup && !tempAuthBypass && !hasEnvPasscode ? (
+            <button
+              type="button"
+              onClick={checkSetupStatus}
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 transition-colors"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Retry Connection
+            </button>
           ) : !checking && !authLoading ? (
             <form onSubmit={handleSubmit} className="space-y-4">
               {needsSetup ? (

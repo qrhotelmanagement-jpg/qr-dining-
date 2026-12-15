@@ -2,7 +2,6 @@ import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-
 import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import AdminLayout from './layouts/AdminLayout';
-import AdminLoginPage from './pages/admin/AdminLoginPage';
 import CashierPage from './pages/admin/CashierPage';
 import CategoriesMenuPage from './pages/admin/CategoriesMenuPage';
 import CustomerPreviewPage from './pages/admin/CustomerPreviewPage';
@@ -39,8 +38,8 @@ export default function App() {
             <Route path="/menu/u/:tableId" element={<CustomerQrRedirect />} />
             <Route path="/track/:trackingToken" element={<CustomerTrackPage />} />
 
-            {/* Unified Admin, Kitchen & Cashier Console */}
-            <Route path="/admin/login" element={<AdminLoginPage />} />
+            {/* Unified Admin, Kitchen & Cashier Console (direct access while login is disabled) */}
+            <Route path="/admin/login" element={<Navigate to="/admin" replace />} />
             <Route path="/admin" element={<AdminLayout />}>
               <Route index element={<DashboardPage />} />
               <Route path="orders" element={<OrdersPage />} />

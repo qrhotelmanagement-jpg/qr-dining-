@@ -31,7 +31,11 @@ export function createApp() {
 
   // Lazily ensure baseline Supabase seed rows once per cold start
   app.use('/api', async (req, res, next) => {
-    if (req.path === '/health' || req.path === '/auth/setup-status') {
+    if (
+      req.path === '/health' ||
+      req.path === '/auth/setup-status' ||
+      req.path === '/auth/temp-session'
+    ) {
       next();
       return;
     }
