@@ -90,7 +90,7 @@ const NAV_GROUPS: NavGroupConfig[] = [
         icon: QrCode,
         matchPrefixes: ['/admin/tables', '/admin/qr'],
       },
-      { to: '/admin/stock', label: 'Stock', icon: Package, badgeKey: 'stock' },
+      { to: '/admin/stock', label: 'Dish availability', icon: Package, badgeKey: 'stock' },
     ],
   },
   {
@@ -121,7 +121,7 @@ const QUICK_JUMP_ITEMS: QuickJumpDestination[] = [
   { to: '/admin/categories', label: 'Categories', section: 'Restaurant', keywords: 'sections food groups', icon: UtensilsCrossed },
   { to: '/admin/tables', label: 'Tables and QR', section: 'Restaurant', keywords: 'dining seats occupancy', icon: QrCode },
   { to: '/admin/qr', label: 'QR code studio', section: 'Restaurant', keywords: 'stand print download qr code', icon: QrCode },
-  { to: '/admin/stock', label: 'Stock', section: 'Restaurant', keywords: 'availability out of stock pause', icon: Package, badgeKey: 'stock' },
+  { to: '/admin/stock', label: 'Dish availability', section: 'Restaurant', keywords: 'availability unavailable out of stock pause', icon: Package, badgeKey: 'stock' },
   { to: '/admin/customer', label: 'Customer Page', section: 'Restaurant', keywords: 'guest preview mobile menu', icon: Smartphone },
   { to: '/admin/reports', label: 'Reports', section: 'Insights', keywords: 'analytics gemini ai forecast sales', icon: BarChart3 },
   { to: '/admin/settings', label: 'Restaurant Settings', section: 'System', keywords: 'tax gst upi name logo language', icon: Settings },
@@ -139,7 +139,7 @@ const ROUTE_TITLES: { match: (path: string) => boolean; label: string }[] = [
   { match: (p) => p.startsWith('/admin/menu'), label: 'Menu and categories' },
   { match: (p) => p.startsWith('/admin/qr'), label: 'QR Codes' },
   { match: (p) => p.startsWith('/admin/tables'), label: 'Tables and QR' },
-  { match: (p) => p.startsWith('/admin/stock'), label: 'Stock' },
+  { match: (p) => p.startsWith('/admin/stock'), label: 'Dish availability' },
   { match: (p) => p.startsWith('/admin/customer'), label: 'Customer Page' },
   { match: (p) => p.startsWith('/admin/reports'), label: 'Reports' },
   { match: (p) => p.startsWith('/admin/settings'), label: 'Restaurant Settings' },
@@ -180,6 +180,7 @@ export default function AdminLayout() {
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isOrderSoundEnabled());
 
   const knownOrderIdsRef = useRef<Set<number> | null>(null);
+  const knownOrderItemCountsRef = useRef<Map<number, number>>(new Map());
   const alertedOrderIdsRef = useRef<Set<number>>(new Set());
   const quickJumpInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -235,6 +236,26 @@ export default function AdminLayout() {
     [showToast, soundEnabled]
   );
 
+  const notifyItemsAdded = useCallback(
+    (order: OrderRecord & { newlyAddedCount?: number }) => {
+      const oid = Number(order.id);
+      const countLabel =
+        order.newlyAddedCount && order.newlyAddedCount > 0
+          ? `${order.newlyAddedCount} more item${order.newlyAddedCount === 1 ? '' : 's'}`
+          : 'Additional dishes';
+      knownOrderIdsRef.current?.add(oid);
+      knownOrderItemCountsRef.current.set(oid, order.items?.length || 0);
+      showToast(
+        `${countLabel} added to ${order.order_number} (${order.table_name_snapshot})`,
+        'info'
+      );
+      if (soundEnabled) {
+        void playOrderArrivalChime();
+      }
+    },
+    [showToast, soundEnabled]
+  );
+
   const syncDashboardState = useCallback(
     (detectNewOrders: boolean) => {
       if (!admin) return;
@@ -250,14 +271,31 @@ export default function AdminLayout() {
           const recent = d.recentOrders || [];
           if (knownOrderIdsRef.current === null) {
             knownOrderIdsRef.current = new Set(recent.map((o) => Number(o.id)));
+            for (const o of recent) {
+              knownOrderItemCountsRef.current.set(Number(o.id), o.items?.length || 0);
+            }
             return;
           }
 
           const unseenNew = recent.filter(
             (o) => !knownOrderIdsRef.current!.has(Number(o.id)) && o.overall_status === 'NEW'
           );
+          const expandedOrders = recent.filter((o) => {
+            const oid = Number(o.id);
+            const prevCount = knownOrderItemCountsRef.current.get(oid);
+            const currCount = o.items?.length || 0;
+            return (
+              knownOrderIdsRef.current!.has(oid) &&
+              prevCount !== undefined &&
+              currCount > prevCount &&
+              o.overall_status !== 'REJECTED'
+            );
+          });
+
           for (const o of recent) {
-            knownOrderIdsRef.current.add(Number(o.id));
+            const oid = Number(o.id);
+            knownOrderIdsRef.current.add(oid);
+            knownOrderItemCountsRef.current.set(oid, o.items?.length || 0);
           }
 
           if (detectNewOrders && unseenNew.length > 0) {
@@ -272,11 +310,13 @@ export default function AdminLayout() {
                 );
               }
             }
+          } else if (detectNewOrders && expandedOrders.length > 0) {
+            notifyItemsAdded(expandedOrders[0]);
           }
         })
         .catch(() => {});
     },
-    [admin, notifyNewOrder, showToast]
+    [admin, notifyNewOrder, notifyItemsAdded, showToast]
   );
 
   useEffect(() => {
@@ -336,6 +376,10 @@ export default function AdminLayout() {
         syncDashboardState(false);
       }
     };
+    const onItemsAdded = (order: OrderRecord & { newlyAddedCount?: number }) => {
+      notifyItemsAdded(order);
+      syncDashboardState(false);
+    };
     const onOrderUpdated = () => syncDashboardState(false);
     const onPaymentUpdated = () => syncDashboardState(false);
     const onSettingsSocket = (nextSettings: RestaurantSettings) => {
@@ -343,16 +387,18 @@ export default function AdminLayout() {
     };
 
     socket.on('order:new', onNewOrder);
+    socket.on('order:items-added', onItemsAdded);
     socket.on('order:updated', onOrderUpdated);
     socket.on('payment:updated', onPaymentUpdated);
     socket.on('settings:updated', onSettingsSocket);
     return () => {
       socket.off('order:new', onNewOrder);
+      socket.off('order:items-added', onItemsAdded);
       socket.off('order:updated', onOrderUpdated);
       socket.off('payment:updated', onPaymentUpdated);
       socket.off('settings:updated', onSettingsSocket);
     };
-  }, [socket, notifyNewOrder, syncDashboardState]);
+  }, [socket, notifyNewOrder, notifyItemsAdded, syncDashboardState]);
 
   const filteredQuickJump = useMemo(() => {
     const q = quickJumpQuery.trim().toLowerCase();
@@ -431,7 +477,7 @@ export default function AdminLayout() {
     }
     return (
       <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 tabular-nums shrink-0">
-        {count} low
+        {count} off
       </span>
     );
   };
@@ -815,7 +861,7 @@ export default function AdminLayout() {
                     setQuickJumpOpen(false);
                   }
                 }}
-                placeholder="Jump to orders, kitchen, take away, stock, reports..."
+                placeholder="Jump to orders, kitchen, take away, availability, reports..."
                 className="flex-1 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
               />
               <button

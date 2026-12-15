@@ -137,10 +137,12 @@ export default function KitchenPage() {
     if (!socket) return;
     const sync = () => fetchKitchen(true);
     socket.on('order:new', sync);
+    socket.on('order:items-added', sync);
     socket.on('order:updated', sync);
     socket.on('payment:updated', sync);
     return () => {
       socket.off('order:new', sync);
+      socket.off('order:items-added', sync);
       socket.off('order:updated', sync);
       socket.off('payment:updated', sync);
     };

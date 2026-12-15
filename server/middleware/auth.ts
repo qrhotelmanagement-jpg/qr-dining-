@@ -6,7 +6,7 @@ import { getSupabase } from '../config/supabase.ts';
 const EPHEMERAL_JWT_SECRET = crypto.randomBytes(32).toString('hex');
 
 export function isTempAuthBypassEnabled(): boolean {
-  return process.env.TEMP_SKIP_ADMIN_AUTH?.trim() !== 'false';
+  return process.env.TEMP_SKIP_ADMIN_AUTH?.trim().toLowerCase() === 'true';
 }
 
 export function getJwtSecret(): string {

@@ -403,6 +403,294 @@ export async function generateNextInvoiceNumber(): Promise<string> {
   return `INV-${datePart}-${seq}`;
 }
 
+export async function findOpenTableBill(tableId: number, preferredTrackingToken?: string) {
+  const sb = getSupabase();
+  if (preferredTrackingToken) {
+    const { data: preferred } = await sb
+      .from('orders')
+      .select('*')
+      .eq('tracking_token', preferredTrackingToken)
+      .eq('table_id', tableId)
+      .eq('payment_status', 'Pending')
+      .neq('overall_status', 'REJECTED')
+      .maybeSingle();
+    if (preferred) {
+      const hydrated = await hydrateOrders([preferred as OrderRow]);
+      if (hydrated[0]) return hydrated[0];
+    }
+  }
+
+  const { data: openOrders } = await sb
+    .from('orders')
+    .select('*')
+    .eq('table_id', tableId)
+    .eq('payment_status', 'Pending')
+    .neq('overall_status', 'REJECTED')
+    .order('created_at', { ascending: false })
+    .limit(1);
+
+  const latest = (openOrders || [])[0] as OrderRow | undefined;
+  if (!latest) return null;
+  const hydrated = await hydrateOrders([latest]);
+  return hydrated[0] || null;
+}
+
+export async function addItemsToCustomerOrder(params: {
+  trackingToken: string;
+  tableId?: string;
+  qrToken?: string;
+  items: { menuItemId: number; quantity: number; specialInstructions?: string }[];
+  specialInstructions?: string;
+  clientRequestId?: string;
+}) {
+  const sb = getSupabase();
+  const cleanToken = params.trackingToken.trim();
+  if (!cleanToken) throw new Error('ORDER_NOT_FOUND');
+  if (!params.items || params.items.length === 0) throw new Error('EMPTY_ORDER');
+
+  const { data: orderRow, error: orderFetchErr } = await sb
+    .from('orders')
+    .select('*')
+    .eq('tracking_token', cleanToken)
+    .maybeSingle();
+
+  if (orderFetchErr) throw new Error(orderFetchErr.message);
+  if (!orderRow) throw new Error('ORDER_NOT_FOUND');
+
+  const order = orderRow as OrderRow;
+
+  if (params.tableId || params.qrToken) {
+    const identifier = (params.tableId || params.qrToken || '').trim();
+    const table = await findTableByIdentifier(identifier);
+    if (!table || table.is_archived === 1) throw new Error('TABLE_NOT_FOUND');
+    if (table.is_active !== 1) throw new Error('TABLE_INACTIVE');
+    if (Number(table.id) !== Number(order.table_id)) {
+      throw new Error('ORDER_TABLE_MISMATCH');
+    }
+  } else {
+    const { data: tableRow } = await sb
+      .from('tables')
+      .select('id, is_active, is_archived')
+      .eq('id', order.table_id)
+      .maybeSingle();
+    if (!tableRow || tableRow.is_archived === 1) throw new Error('TABLE_NOT_FOUND');
+    if (tableRow.is_active !== 1) throw new Error('TABLE_INACTIVE');
+  }
+
+  if (order.overall_status === 'REJECTED') {
+    throw new Error('ORDER_REJECTED');
+  }
+  if (order.payment_status !== 'Pending') {
+    throw new Error('ORDER_ALREADY_PAID');
+  }
+
+  // Idempotency check using clientRequestId recorded in order_items.status_history_json
+  if (params.clientRequestId) {
+    const { data: existingOrderItems } = await sb
+      .from('order_items')
+      .select('id, status_history_json')
+      .eq('order_id', order.id);
+
+    const alreadyAdded = (existingOrderItems || []).some((row) => {
+      try {
+        const parsed = JSON.parse(String(row.status_history_json || '[]')) as {
+          clientRequestId?: string;
+        }[];
+        return Array.isArray(parsed) && parsed.some((entry) => entry.clientRequestId === params.clientRequestId);
+      } catch {
+        return false;
+      }
+    });
+
+    if (alreadyAdded) {
+      return {
+        order: (await hydrateOrder(Number(order.id)))!,
+        deduplicated: true,
+        addedItemsCount: 0,
+      };
+    }
+  }
+
+  const requestedIds = Array.from(new Set(params.items.map((l) => l.menuItemId)));
+  const { data: menuRows, error: menuErr } = await sb
+    .from('menu_items')
+    .select('id, category_id, name_en, name_ta, price, is_available, is_active, prep_duration_mins')
+    .in('id', requestedIds);
+  if (menuErr) throw new Error(menuErr.message);
+
+  const catIds = Array.from(new Set((menuRows || []).map((m) => Number(m.category_id))));
+  const { data: catRows } = catIds.length
+    ? await sb.from('categories').select('id, is_active').in('id', catIds)
+    : { data: [] };
+
+  const catActiveMap = new Map<number, number>();
+  for (const c of catRows || []) {
+    catActiveMap.set(Number(c.id), Number(c.is_active));
+  }
+  const menuMap = new Map<number, any>();
+  for (const m of menuRows || []) {
+    menuMap.set(Number(m.id), m);
+  }
+
+  const validatedLines: {
+    menuItemId: number;
+    nameEn: string;
+    nameTa: string;
+    price: number;
+    quantity: number;
+    specialInstructions: string;
+    prepDurationMins: number;
+  }[] = [];
+
+  let addedSubtotal = 0;
+  let addedItemsCount = 0;
+  for (const line of params.items) {
+    const menuItem = menuMap.get(line.menuItemId);
+    const catActive = menuItem ? catActiveMap.get(Number(menuItem.category_id)) : 0;
+
+    if (
+      !menuItem ||
+      menuItem.is_active !== 1 ||
+      catActive !== 1 ||
+      menuItem.is_available !== 1
+    ) {
+      throw new Error(`ITEM_UNAVAILABLE:${menuItem?.name_en || line.menuItemId}`);
+    }
+
+    const qty = Math.max(1, Math.min(50, Math.floor(line.quantity)));
+    addedSubtotal = roundMoney(addedSubtotal + Number(menuItem.price) * qty);
+    addedItemsCount += qty;
+
+    validatedLines.push({
+      menuItemId: Number(menuItem.id),
+      nameEn: menuItem.name_en,
+      nameTa: menuItem.name_ta,
+      price: Number(menuItem.price),
+      quantity: qty,
+      specialInstructions: (line.specialInstructions || '').trim().slice(0, 200),
+      prepDurationMins: Number(menuItem.prep_duration_mins),
+    });
+  }
+
+  const nowIso = new Date().toISOString();
+  const history = JSON.stringify([
+    {
+      status: 'Pending',
+      at: nowIso,
+      addedBatch: true,
+      ...(params.clientRequestId ? { clientRequestId: params.clientRequestId } : {}),
+    },
+  ]);
+
+  const { error: insertErr } = await sb.from('order_items').insert(
+    validatedLines.map((line) => ({
+      order_id: Number(order.id),
+      menu_item_id: line.menuItemId,
+      name_en_snapshot: line.nameEn,
+      name_ta_snapshot: line.nameTa,
+      unit_price_snapshot: line.price,
+      quantity: line.quantity,
+      special_instructions: line.specialInstructions,
+      dish_status: 'Pending',
+      prep_duration_mins: line.prepDurationMins,
+      status_history_json: history,
+    }))
+  );
+  if (insertErr) throw new Error(insertErr.message);
+
+  const { data: allItemsRows, error: allItemsErr } = await sb
+    .from('order_items')
+    .select('*')
+    .eq('order_id', order.id)
+    .order('id', { ascending: true });
+  if (allItemsErr) throw new Error(allItemsErr.message);
+
+  const allItems = (allItemsRows || []) as OrderItemRow[];
+  const newSubtotal = roundMoney(Number(order.subtotal) + addedSubtotal);
+  const discount = Math.min(roundMoney(Number(order.discount_amount || 0)), newSubtotal);
+  const discountedSubtotal = roundMoney(newSubtotal - discount);
+  const newTaxAmount = roundMoney((discountedSubtotal * Number(order.tax_percent_snapshot)) / 100);
+  const newServiceChargeAmount = roundMoney(
+    (discountedSubtotal * Number(order.service_charge_percent_snapshot)) / 100
+  );
+  const newGrandTotal = roundMoney(discountedSubtotal + newTaxAmount + newServiceChargeAmount);
+  const newOverallStatus = deriveOverallStatus(allItems, order.overall_status);
+
+  const guestMeta = decodeGuestFromNotes(order.special_instructions);
+  const extraNote = (params.specialInstructions || '').trim().slice(0, 200);
+  const mergedCleanNotes = extraNote
+    ? guestMeta.cleanNotes
+      ? `${guestMeta.cleanNotes}\nAdd-on: ${extraNote}`.slice(0, 400)
+      : `Add-on: ${extraNote}`
+    : guestMeta.cleanNotes;
+
+  const updatedSpecialInstructions = encodeGuestIntoNotes({
+    notes: mergedCleanNotes,
+    customerName: guestMeta.customerName,
+    customerPhone: guestMeta.customerPhone,
+    guestCount: guestMeta.guestCount,
+  });
+
+  const activeEstimates = allItems
+    .filter((i) => i.dish_status === 'Preparing' && i.estimated_ready_at)
+    .map((i) => new Date(i.estimated_ready_at!).getTime());
+  const orderEstimatedReadyAt =
+    activeEstimates.length > 0 ? new Date(Math.max(...activeEstimates)).toISOString() : null;
+
+  const { error: orderUpdateErr } = await sb
+    .from('orders')
+    .update({
+      subtotal: newSubtotal,
+      discount_amount: discount,
+      tax_amount: newTaxAmount,
+      service_charge_amount: newServiceChargeAmount,
+      grand_total: newGrandTotal,
+      overall_status: newOverallStatus,
+      estimated_ready_at: orderEstimatedReadyAt,
+      completed_at: newOverallStatus === 'COMPLETED' ? order.completed_at : null,
+      special_instructions: updatedSpecialInstructions,
+      updated_at: nowIso,
+    })
+    .eq('id', order.id);
+  if (orderUpdateErr) throw new Error(orderUpdateErr.message);
+
+  // Sync any existing unpaid invoice so the cashier bill reflects all added items
+  const { data: existingInv } = await sb
+    .from('invoices')
+    .select('id, payment_status')
+    .eq('order_id', order.id)
+    .maybeSingle();
+
+  if (existingInv && existingInv.payment_status === 'Pending') {
+    const itemsSnapshot = allItems.map((item) => ({
+      name_en: item.name_en_snapshot,
+      name_ta: item.name_ta_snapshot,
+      quantity: item.quantity,
+      unit_price: item.unit_price_snapshot,
+      line_total: roundMoney(Number(item.unit_price_snapshot) * item.quantity),
+    }));
+
+    const { error: invSyncErr } = await sb
+      .from('invoices')
+      .update({
+        items_snapshot_json: JSON.stringify(itemsSnapshot),
+        subtotal: newSubtotal,
+        discount_amount: discount,
+        tax_amount: newTaxAmount,
+        service_charge_amount: newServiceChargeAmount,
+        grand_total: newGrandTotal,
+      })
+      .eq('id', existingInv.id);
+    if (invSyncErr) throw new Error(invSyncErr.message);
+  }
+
+  return {
+    order: (await hydrateOrder(Number(order.id)))!,
+    deduplicated: false,
+    addedItemsCount,
+  };
+}
+
 export async function createCustomerOrder(params: {
   tableId?: string;
   qrToken?: string;
@@ -412,7 +700,24 @@ export async function createCustomerOrder(params: {
   items: { menuItemId: number; quantity: number; specialInstructions?: string }[];
   specialInstructions?: string;
   clientRequestId?: string;
+  appendTrackingToken?: string;
 }) {
+  if (params.appendTrackingToken?.trim()) {
+    const appended = await addItemsToCustomerOrder({
+      trackingToken: params.appendTrackingToken.trim(),
+      tableId: params.tableId,
+      qrToken: params.qrToken,
+      items: params.items,
+      specialInstructions: params.specialInstructions,
+      clientRequestId: params.clientRequestId,
+    });
+    return {
+      order: appended.order,
+      deduplicated: appended.deduplicated,
+      appended: true,
+      addedItemsCount: appended.addedItemsCount,
+    };
+  }
   const sb = getSupabase();
 
   if (params.clientRequestId) {
@@ -580,5 +885,10 @@ export async function createCustomerOrder(params: {
 
   if (itemsErr) throw new Error(itemsErr.message);
 
-  return { order: (await hydrateOrder(orderId))!, deduplicated: false };
+  return {
+    order: (await hydrateOrder(orderId))!,
+    deduplicated: false,
+    appended: false,
+    addedItemsCount: 0,
+  };
 }

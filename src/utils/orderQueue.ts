@@ -21,6 +21,7 @@ export interface QueuedOrder {
   queuedAt: string;
   attempts: number;
   blockedError?: string;
+  appendTrackingToken?: string;
 }
 
 const QUEUE_KEY_PREFIX = 'kaveri_order_queue_';
@@ -91,6 +92,7 @@ export async function submitOrderToServer(entry: {
   items: { menuItemId: number; quantity: number; specialInstructions?: string }[];
   specialInstructions?: string;
   clientRequestId: string;
+  appendTrackingToken?: string;
 }): Promise<OrderRecord> {
   const res = await apiFetch<{ order: OrderRecord }>('/api/public/orders', {
     method: 'POST',
@@ -108,6 +110,7 @@ export async function submitOrderToServer(entry: {
       })),
       specialInstructions: entry.specialInstructions || '',
       clientRequestId: entry.clientRequestId,
+      ...(entry.appendTrackingToken ? { appendTrackingToken: entry.appendTrackingToken } : {}),
     }),
   });
   return res.order;
@@ -148,6 +151,7 @@ export async function flushOrderQueue(tableKey: string): Promise<{
         items: item.items,
         specialInstructions: item.specialInstructions,
         clientRequestId: item.clientRequestId,
+        appendTrackingToken: item.appendTrackingToken,
       });
       syncedOrders.push(order);
     } catch (err) {

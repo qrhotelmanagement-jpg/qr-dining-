@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
@@ -9,6 +9,7 @@ import {
   Pencil,
   Phone,
   Plus,
+  Receipt,
   RefreshCw,
   Search,
   ShoppingBag,
@@ -66,7 +67,9 @@ const UI_COPY = {
     serviceCharge: 'Service Charge',
     grandTotal: 'Estimated Total',
     placeOrder: 'Send Order to Kitchen',
+    addToSameBill: 'Add to Same Bill',
     placing: 'Sending to Kitchen...',
+    addingToBill: 'Adding to Bill...',
     reviewTray: 'View Tray & Order',
     itemsCount: 'items',
     itemCountSingle: 'item',
@@ -117,7 +120,9 @@ const UI_COPY = {
     serviceCharge: 'சேவை கட்டணம்',
     grandTotal: 'மதிப்பிடப்பட்ட மொத்தம்',
     placeOrder: 'சமையலறைக்கு அனுப்புக',
+    addToSameBill: 'இதே பில்லில் சேர்க்கவும்',
     placing: 'அனுப்புகிறது...',
+    addingToBill: 'பில்லில் சேர்க்கிறது...',
     reviewTray: 'ஆர்டரைப் பார்',
     itemsCount: 'உணவுகள்',
     itemCountSingle: 'உணவு',
@@ -159,8 +164,10 @@ interface GuestProfile {
 
 export default function CustomerMenuPage() {
   const { tableId = '' } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const addToTokenParam = searchParams.get('addTo')?.trim() || '';
 
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -174,6 +181,8 @@ export default function CustomerMenuPage() {
   const [settings, setSettings] = useState<RestaurantSettings | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [items, setItems] = useState<MenuItem[]>([]);
+  const [activeBillOrder, setActiveBillOrder] = useState<OrderRecord | null>(null);
+  const [billMode, setBillMode] = useState<'append' | 'new'>('append');
 
   const [lang, setLang] = useState<Language>(() => {
     try {
@@ -244,18 +253,35 @@ export default function CustomerMenuPage() {
     setLoading(true);
     setErrorMsg('');
 
+    let storedTrack = '';
+    try {
+      storedTrack = localStorage.getItem(`kaveri_last_track_${queueScopeKey}`) || '';
+    } catch {
+      // ignore
+    }
+    const preferredTrack = addToTokenParam || storedTrack;
+    const queryStr = preferredTrack ? `?track=${encodeURIComponent(preferredTrack)}` : '';
+
     apiFetch<{
       table: { id: number; name: string; capacity: number; table_code?: string; uniqueId?: string };
       settings: RestaurantSettings;
       categories: Category[];
       items: MenuItem[];
-    }>(`/api/public/menu/${encodeURIComponent(tableId)}`, { timeoutMs: 10000 })
+      activeOrder?: OrderRecord | null;
+    }>(`/api/public/menu/${encodeURIComponent(tableId)}${queryStr}`, { timeoutMs: 10000 })
       .then((data) => {
         if (!active) return;
         setTable(data.table);
         setSettings(data.settings);
         setCategories(data.categories);
         setItems(data.items.filter((i) => i.is_available === 1));
+        if (data.activeOrder && data.activeOrder.payment_status === 'Pending' && data.activeOrder.overall_status !== 'REJECTED') {
+          setActiveBillOrder(data.activeOrder);
+          setBillMode('append');
+          setLastSyncedToken(data.activeOrder.tracking_token);
+        } else {
+          setActiveBillOrder(null);
+        }
         try {
           if (!localStorage.getItem('kaveri_lang') && data.settings?.default_language === 'ta') {
             setLang('ta');
@@ -277,6 +303,7 @@ export default function CustomerMenuPage() {
                 settings: RestaurantSettings;
                 categories: Category[];
                 items: MenuItem[];
+                activeOrder?: OrderRecord | null;
               };
               setTable(cached.table);
               setSettings(cached.settings);
@@ -298,7 +325,7 @@ export default function CustomerMenuPage() {
     return () => {
       active = false;
     };
-  }, [tableId, menuCacheKey]);
+  }, [tableId, menuCacheKey, queueScopeKey, addToTokenParam]);
 
   useEffect(() => {
     if (settings?.name) {
@@ -566,6 +593,13 @@ export default function CustomerMenuPage() {
     }
   };
 
+  const isAppendingToBill = Boolean(
+    activeBillOrder &&
+      activeBillOrder.payment_status === 'Pending' &&
+      activeBillOrder.overall_status !== 'REJECTED' &&
+      billMode === 'append'
+  );
+
   const handlePlaceOrder = async () => {
     if (cart.length === 0 || submitting || !table) return;
     if (!guestProfile?.name?.trim() || !guestProfile?.phone?.trim()) {
@@ -576,6 +610,7 @@ export default function CustomerMenuPage() {
 
     setSubmitting(true);
     const activeTableCode = table.table_code || table.uniqueId || tableId;
+    const appendToken = isAppendingToBill ? activeBillOrder!.tracking_token : undefined;
     const orderLines = cart.map((c) => {
       const dish = itemMap.get(c.menuItemId);
       return {
@@ -599,6 +634,7 @@ export default function CustomerMenuPage() {
         estimatedTotal: traySummary.grandTotal,
         queuedAt: new Date().toISOString(),
         attempts: 1,
+        appendTrackingToken: appendToken,
       });
       setPendingOrders(updatedQueue);
       setCart([]);
@@ -630,9 +666,12 @@ export default function CustomerMenuPage() {
         items: orderLines,
         specialInstructions: orderNotes,
         clientRequestId,
+        appendTrackingToken: appendToken,
       });
       setCart([]);
       setOrderNotes('');
+      setActiveBillOrder(order);
+      setBillMode('append');
       try {
         localStorage.removeItem(cartStorageKey);
         localStorage.setItem(`kaveri_last_track_${canonicalTableKey}`, order.tracking_token);
@@ -645,12 +684,29 @@ export default function CustomerMenuPage() {
       setClientRequestId(
         typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `req_${Date.now()}`
       );
-      showToast(`Order ${order.order_number} placed for ${table.name}!`, 'success');
+      showToast(
+        appendToken
+          ? `Added to bill ${order.order_number} for ${table.name}!`
+          : `Order ${order.order_number} placed for ${table.name}!`,
+        'success'
+      );
       navigate(`/track/${order.tracking_token}`, {
         state: { qrToken: activeTableCode, tableId: activeTableCode },
       });
     } catch (err) {
-      if (isRetryableNetworkError(err)) {
+      if (
+        appendToken &&
+        err instanceof ApiError &&
+        err.status === 409 &&
+        /already paid|declined/i.test(err.message)
+      ) {
+        setActiveBillOrder(null);
+        setBillMode('new');
+        showToast(
+          'Your previous bill was already closed. Tap "Send Order to Kitchen" to start a new bill.',
+          'info'
+        );
+      } else if (isRetryableNetworkError(err)) {
         queueLocally();
       } else {
         showToast(err instanceof Error ? err.message : 'Unable to place order.', 'error');
@@ -899,8 +955,57 @@ export default function CustomerMenuPage() {
           </div>
         </section>
 
-        {/* Active Order Quick Access Card */}
-        {lastTrackedToken ? (
+        {/* Active Open Bill Card (Add More Dishes to Same Bill) */}
+        {activeBillOrder ? (
+          <div className="rounded-2xl border border-orange-200 bg-orange-50/90 p-4 space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-orange-700 text-white flex items-center justify-center shrink-0">
+                  <Receipt className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-semibold text-slate-900">
+                    {lang === 'ta'
+                      ? `நடப்பு பில் ${activeBillOrder.order_number} · ${formatINR(activeBillOrder.grand_total)}`
+                      : `Open Bill ${activeBillOrder.order_number} · ${formatINR(activeBillOrder.grand_total)}`}
+                  </p>
+                  <p className="text-[11px] text-orange-900">
+                    {billMode === 'append'
+                      ? lang === 'ta'
+                        ? `${activeBillOrder.items.length} உணவுகள் உள்ளன — நீங்கள் சேர்க்கும் புதிய உணவுகள் இதே பில்லில் இணையும்.`
+                        : `${activeBillOrder.items.length} item(s) ordered — any new dishes you choose will be added to this same bill.`
+                      : lang === 'ta'
+                        ? 'புதிய தனி பில் முறையில் ஆர்டர் செய்யப்படுகிறது.'
+                        : 'Ordering on a separate new bill instead.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Link
+                  to={`/track/${activeBillOrder.tracking_token}`}
+                  state={{ qrToken: resolvedTableCode, tableId: resolvedTableCode }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-orange-200 text-xs font-semibold text-slate-900 hover:bg-orange-100/60"
+                >
+                  <Clock className="w-3.5 h-3.5 text-orange-700" />
+                  {lang === 'ta' ? 'பில் & நிலை' : 'View Bill'}
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setBillMode((m) => (m === 'append' ? 'new' : 'append'))}
+                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-orange-900 hover:bg-orange-100"
+                >
+                  {billMode === 'append'
+                    ? lang === 'ta'
+                      ? 'தனி பில்?'
+                      : 'Separate bill?'
+                    : lang === 'ta'
+                      ? 'இதே பில்லில் சேர்'
+                      : 'Add to open bill'}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : lastTrackedToken ? (
           <Link
             to={`/track/${lastTrackedToken}`}
             state={{ qrToken: resolvedTableCode, tableId: resolvedTableCode }}
@@ -914,10 +1019,10 @@ export default function CustomerMenuPage() {
                 <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
                   {lang === 'ta'
                     ? 'உங்கள் முந்தைய ஆர்டரின் நிலையைப் பார்க்கவும்'
-                    : 'Your order is in progress — tap to view live kitchen status'}
+                    : 'View your previous order & receipt'}
                 </p>
                 <p className="text-[11px] text-orange-800">
-                  {lang === 'ta' ? 'மேலும் உணவுகள் சேர்க்க கீழே தேர்ந்தெடுக்கவும்' : 'You can also add more dishes below anytime'}
+                  {lang === 'ta' ? 'புதிய ஆர்டர் செய்ய உணவுகளைத் தேர்ந்தெடுக்கவும்' : 'Tap to check status or place a new order below'}
                 </p>
               </div>
             </div>
@@ -1383,6 +1488,49 @@ export default function CustomerMenuPage() {
 
             {cart.length > 0 ? (
               <div className="px-6 py-5 border-t border-[#E6E2D8] bg-[#FAF9F6] space-y-4">
+                {activeBillOrder ? (
+                  <div className="rounded-xl border border-orange-200 bg-orange-50/80 p-3 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-orange-950">
+                        {isAppendingToBill
+                          ? lang === 'ta'
+                            ? `பில் ${activeBillOrder.order_number} உடன் இணைகிறது`
+                            : `Adding to Bill ${activeBillOrder.order_number}`
+                          : lang === 'ta'
+                            ? 'புதிய தனி பில்'
+                            : 'Separate New Bill'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setBillMode((m) => (m === 'append' ? 'new' : 'append'))}
+                        className="text-[11px] font-semibold text-orange-800 hover:underline"
+                      >
+                        {isAppendingToBill
+                          ? lang === 'ta'
+                            ? 'தனி பில் ஆக்கு'
+                            : 'Start new bill instead'
+                          : lang === 'ta'
+                            ? `${activeBillOrder.order_number}-இல் சேர்`
+                            : `Add to ${activeBillOrder.order_number}`}
+                      </button>
+                    </div>
+                    {isAppendingToBill ? (
+                      <div className="flex items-center justify-between text-[11px] text-slate-700 pt-1 border-t border-orange-200/70">
+                        <span>
+                          {lang === 'ta' ? 'முந்தைய பில்:' : 'Current Bill:'}{' '}
+                          <span className="font-mono font-semibold">{formatINR(activeBillOrder.grand_total)}</span>
+                        </span>
+                        <span>
+                          {lang === 'ta' ? 'புதிய மொத்தம்:' : 'Combined Total:'}{' '}
+                          <strong className="font-mono text-slate-950">
+                            {formatINR(Math.round((activeBillOrder.grand_total + traySummary.grandTotal) * 100) / 100)}
+                          </strong>
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 <div className="space-y-1.5 text-sm">
                   <div className="flex justify-between text-slate-600">
                     <span>{copy.subtotal}</span>
@@ -1405,8 +1553,16 @@ export default function CustomerMenuPage() {
                     </div>
                   ) : null}
                   <div className="flex justify-between text-base font-bold text-slate-950 pt-2 border-t border-[#E6E2D8]">
-                    <span>{copy.grandTotal}</span>
-                    <span className="font-mono tabular-nums">{formatINR(traySummary.grandTotal)}</span>
+                    <span>
+                      {isAppendingToBill
+                        ? lang === 'ta'
+                          ? 'கூடுதல் தொகை'
+                          : 'Additional Amount'
+                        : copy.grandTotal}
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      {isAppendingToBill ? `+${formatINR(traySummary.grandTotal)}` : formatINR(traySummary.grandTotal)}
+                    </span>
                   </div>
                 </div>
 
@@ -1440,8 +1596,12 @@ export default function CustomerMenuPage() {
                   className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-orange-700 text-white text-sm font-semibold hover:bg-orange-800 disabled:opacity-50 transition-colors"
                 >
                   {submitting
-                    ? copy.placing
-                    : `${copy.placeOrder} · ${formatINR(traySummary.grandTotal)}`}
+                    ? isAppendingToBill
+                      ? copy.addingToBill
+                      : copy.placing
+                    : isAppendingToBill
+                      ? `${copy.addToSameBill} (${activeBillOrder?.order_number}) · +${formatINR(traySummary.grandTotal)}`
+                      : `${copy.placeOrder} · ${formatINR(traySummary.grandTotal)}`}
                 </button>
               </div>
             ) : null}

@@ -165,7 +165,7 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
       });
       if (field === 'is_available') {
         showToast(
-          `${item.name_en} marked as ${nextValue ? 'In Stock' : 'Out of Stock'}.`,
+          `${item.name_en} marked as ${nextValue ? 'Available' : 'Unavailable'}.`,
           nextValue ? 'success' : 'info'
         );
       } else {
@@ -249,7 +249,7 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
               to="/admin/stock"
               className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900"
             >
-              Stock
+              Availability
             </Link>
           </div>
         </div>
@@ -396,7 +396,7 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
             to="/admin/stock"
             className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900"
           >
-            Stock
+            Availability
           </Link>
         </div>
       </div>
@@ -640,7 +640,7 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
                           item.is_available ? 'text-emerald-700' : 'text-red-700'
                         }`}
                       >
-                        {item.is_available ? 'In Stock' : 'Out of Stock'}
+                        {item.is_available ? 'Available' : 'Unavailable'}
                       </span>
                       {!item.is_active ? (
                         <p className="text-[11px] font-medium text-slate-500">Archived</p>
@@ -661,12 +661,12 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
                         {item.is_available ? (
                           <>
                             <Ban className="w-3.5 h-3.5" />
-                            Out of Stock
+                            Mark Unavailable
                           </>
                         ) : (
                           <>
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            In Stock
+                            Mark Available
                           </>
                         )}
                       </button>

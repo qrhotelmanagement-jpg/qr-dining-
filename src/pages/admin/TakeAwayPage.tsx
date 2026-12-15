@@ -664,7 +664,7 @@ export default function TakeAwayPage() {
                     onChange={(e) => setShowUnavailable(e.target.checked)}
                     className="rounded border-slate-300 text-slate-900 focus:ring-slate-900"
                   />
-                  Show out-of-stock
+                  Show unavailable
                 </label>
               </div>
 

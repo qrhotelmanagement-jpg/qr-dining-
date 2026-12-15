@@ -64,7 +64,8 @@ export class GeminiServiceError extends Error {
   }
 }
 
-const GEMINI_MODEL = 'gemini-4-hydrogen';
+const PRIMARY_GEMINI_MODEL = cleanEnvValue(process.env.GEMINI_MODEL) || 'gemini-4-hydrogen';
+const FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 let cachedKey = '';
 let cachedClient: GoogleGenAI | null = null;
@@ -146,7 +147,7 @@ function mapGeminiError(err: unknown): GeminiServiceError {
   }
   if (status === 404) {
     return new GeminiServiceError(
-      `Configured Gemini model (${GEMINI_MODEL}) was not found or is unavailable.`,
+      `Configured Gemini model (${PRIMARY_GEMINI_MODEL}) was not found or is unavailable.`,
       404
     );
   }
@@ -200,13 +201,19 @@ export async function generateSalesAiInsights(
     'If question is provided, answer it directly and clearly in questionAnswer referencing actual figures from metrics; if no question is provided, leave questionAnswer as an empty string.',
   ].join(' ');
 
+  const candidateModels =
+    PRIMARY_GEMINI_MODEL === FALLBACK_GEMINI_MODEL
+      ? [PRIMARY_GEMINI_MODEL]
+      : [PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL];
+
   let lastError: unknown;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: JSON.stringify(payload),
-        config: {
+  for (const activeModel of candidateModels) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model: activeModel,
+          contents: JSON.stringify(payload),
+          config: {
           systemInstruction,
           responseMimeType: 'application/json',
           responseSchema: {
@@ -292,7 +299,7 @@ export async function generateSalesAiInsights(
 
       return {
         generatedAt: new Date().toISOString(),
-        model: GEMINI_MODEL,
+        model: activeModel,
         executiveReview: String(parsed.executiveReview || ''),
         salesPrediction: {
           horizonLabel: String(parsed.salesPrediction?.horizonLabel || horizonLabel),
@@ -312,14 +319,18 @@ export async function generateSalesAiInsights(
         nextSteps: Array.isArray(parsed.nextSteps) ? parsed.nextSteps.slice(0, 5) : [],
         questionAnswer: String(parsed.questionAnswer || ''),
       };
-    } catch (err) {
-      lastError = err;
-      const status = getHttpStatusFromError(err);
-      if (attempt < 2 && isRetryableStatus(status)) {
-        await new Promise((resolve) => setTimeout(resolve, 500 * Math.pow(2, attempt)));
-        continue;
+      } catch (err) {
+        lastError = err;
+        const status = getHttpStatusFromError(err);
+        if (attempt < 1 && isRetryableStatus(status)) {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          continue;
+        }
+        if ((status === 404 || isRetryableStatus(status)) && activeModel !== candidateModels[candidateModels.length - 1]) {
+          break;
+        }
+        throw mapGeminiError(err);
       }
-      throw mapGeminiError(err);
     }
   }
 

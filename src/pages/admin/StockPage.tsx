@@ -12,7 +12,7 @@ export default function StockPage() {
   const [items, setItems] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<'all' | 'out_of_stock' | 'in_stock' | 'archived'>('all');
+  const [filter, setFilter] = useState<'all' | 'unavailable' | 'available' | 'archived'>('all');
   const [busyId, setBusyId] = useState<number | null>(null);
 
   const loadMenu = useCallback(async () => {
@@ -20,7 +20,7 @@ export default function StockPage() {
       const res = await apiFetch<{ items: MenuItem[] }>('/api/admin/menu');
       setItems(res.items);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load stock items.', 'error');
+      showToast(err instanceof Error ? err.message : 'Failed to load menu availability.', 'error');
     } finally {
       setLoading(false);
     }
@@ -32,10 +32,10 @@ export default function StockPage() {
 
   const counts = useMemo(() => {
     const active = items.filter((i) => i.is_active === 1);
-    const outOfStock = active.filter((i) => i.is_available !== 1).length;
-    const inStock = active.filter((i) => i.is_available === 1).length;
+    const unavailable = active.filter((i) => i.is_available !== 1).length;
+    const available = active.filter((i) => i.is_available === 1).length;
     const archived = items.filter((i) => i.is_active !== 1).length;
-    return { all: active.length, outOfStock, inStock, archived };
+    return { all: active.length, unavailable, available, archived };
   }, [items]);
 
   const visibleItems = useMemo(() => {
@@ -45,8 +45,8 @@ export default function StockPage() {
         if (item.is_active === 1) return false;
       } else {
         if (item.is_active !== 1) return false;
-        if (filter === 'out_of_stock' && item.is_available === 1) return false;
-        if (filter === 'in_stock' && item.is_available !== 1) return false;
+        if (filter === 'unavailable' && item.is_available === 1) return false;
+        if (filter === 'available' && item.is_available !== 1) return false;
       }
 
       if (!q) return true;
@@ -72,18 +72,18 @@ export default function StockPage() {
       );
       window.dispatchEvent(new CustomEvent('kaveri:stock-updated'));
       showToast(
-        `${item.name_en} marked as ${nextAvailable ? 'In Stock' : 'Out of Stock'}.`,
+        `${item.name_en} marked as ${nextAvailable ? 'Available' : 'Unavailable'}.`,
         nextAvailable ? 'success' : 'info'
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to update stock status.', 'error');
+      showToast(err instanceof Error ? err.message : 'Failed to update dish availability.', 'error');
     } finally {
       setBusyId(null);
     }
   };
 
   if (loading) {
-    return <div className="p-8 text-center text-sm text-slate-500">Loading stock availability...</div>;
+    return <div className="p-8 text-center text-sm text-slate-500">Loading dish availability...</div>;
   }
 
   return (
@@ -91,10 +91,10 @@ export default function StockPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
-            Stock &amp; Dish Availability
+            Dish Availability Control
           </h2>
           <p className="text-sm text-slate-600 mt-0.5">
-            Quickly pause sold-out dishes or bring items back in stock across QR menus and Take Away.
+            Toggle individual dishes between Available and Unavailable across customer QR menus and Take Away.
           </p>
         </div>
 
@@ -133,30 +133,30 @@ export default function StockPage() {
         </button>
         <button
           type="button"
-          onClick={() => setFilter('in_stock')}
+          onClick={() => setFilter('available')}
           className={`text-left rounded-xl border p-4 bg-white transition-colors ${
-            filter === 'in_stock' ? 'border-emerald-600' : 'border-slate-200 hover:border-slate-300'
+            filter === 'available' ? 'border-emerald-600' : 'border-slate-200 hover:border-slate-300'
           }`}
         >
-          <p className="text-xs font-medium text-slate-500">In Stock (Orderable)</p>
+          <p className="text-xs font-medium text-slate-500">Available (Orderable)</p>
           <p className="font-mono text-2xl font-semibold text-emerald-700 mt-1 tabular-nums">
-            {counts.inStock}
+            {counts.available}
           </p>
         </button>
         <button
           type="button"
-          onClick={() => setFilter('out_of_stock')}
+          onClick={() => setFilter('unavailable')}
           className={`text-left rounded-xl border p-4 bg-white transition-colors ${
-            filter === 'out_of_stock'
+            filter === 'unavailable'
               ? 'border-amber-500'
-              : counts.outOfStock > 0
+              : counts.unavailable > 0
                 ? 'border-amber-300'
                 : 'border-slate-200 hover:border-slate-300'
           }`}
         >
-          <p className="text-xs font-medium text-slate-500">Out of Stock</p>
+          <p className="text-xs font-medium text-slate-500">Unavailable Dishes</p>
           <p className="font-mono text-2xl font-semibold text-amber-700 mt-1 tabular-nums">
-            {counts.outOfStock}
+            {counts.unavailable}
           </p>
         </button>
         <button
@@ -191,8 +191,8 @@ export default function StockPage() {
             {(
               [
                 { id: 'all', label: 'All' },
-                { id: 'out_of_stock', label: `Out of Stock (${counts.outOfStock})` },
-                { id: 'in_stock', label: `In Stock (${counts.inStock})` },
+                { id: 'unavailable', label: `Unavailable (${counts.unavailable})` },
+                { id: 'available', label: `Available (${counts.available})` },
                 { id: 'archived', label: 'Archived' },
               ] as const
             ).map((tab) => (
@@ -214,8 +214,8 @@ export default function StockPage() {
           <div className="p-10 text-center space-y-2 text-sm text-slate-500">
             <Package className="w-8 h-8 text-slate-300 mx-auto" />
             <p>
-              {filter === 'out_of_stock'
-                ? 'All active dishes are currently in stock.'
+              {filter === 'unavailable'
+                ? 'All active dishes are currently available.'
                 : 'No matching dishes found.'}
             </p>
           </div>
@@ -227,13 +227,13 @@ export default function StockPage() {
                   <th className="py-3 px-4 font-medium">Dish</th>
                   <th className="py-3 px-4 font-medium">Category</th>
                   <th className="py-3 px-4 font-medium">Price</th>
-                  <th className="py-3 px-4 font-medium">Stock Status</th>
+                  <th className="py-3 px-4 font-medium">Availability</th>
                   <th className="py-3 px-4 font-medium text-right">Quick Toggle</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {visibleItems.map((item) => {
-                  const inStock = item.is_available === 1;
+                  const isAvailable = item.is_available === 1;
                   return (
                     <tr key={item.id} className="hover:bg-slate-50/70">
                       <td className="py-3 px-4">
@@ -258,10 +258,10 @@ export default function StockPage() {
                       <td className="py-3 px-4 text-xs">
                         <span
                           className={`inline-flex items-center gap-1 font-semibold ${
-                            inStock ? 'text-emerald-700' : 'text-amber-700'
+                            isAvailable ? 'text-emerald-700' : 'text-amber-700'
                           }`}
                         >
-                          {inStock ? 'In Stock' : 'Out of Stock'}
+                          {isAvailable ? 'Available' : 'Unavailable'}
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right">
@@ -270,20 +270,20 @@ export default function StockPage() {
                           disabled={busyId === item.id}
                           onClick={() => toggleAvailability(item)}
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap disabled:opacity-50 ${
-                            inStock
+                            isAvailable
                               ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
                               : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                           }`}
                         >
-                          {inStock ? (
+                          {isAvailable ? (
                             <>
                               <Ban className="w-3.5 h-3.5" />
-                              Mark Out of Stock
+                              Mark Unavailable
                             </>
                           ) : (
                             <>
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              Mark In Stock
+                              Mark Available
                             </>
                           )}
                         </button>

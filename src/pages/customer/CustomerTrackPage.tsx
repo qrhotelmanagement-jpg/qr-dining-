@@ -168,6 +168,7 @@ export default function CustomerTrackPage() {
       };
 
       socket.on('order:updated', handleOrderEvent);
+      socket.on('order:items-added', handleOrderEvent);
       socket.on('payment:updated', handleOrderEvent);
     })();
 
@@ -264,7 +265,11 @@ export default function CustomerTrackPage() {
           <div className="min-w-0 flex items-center gap-2.5">
             {resolvedQrToken ? (
               <Link
-                to={`/customer/${resolvedQrToken}`}
+                to={
+                  order.payment_status === 'Pending' && order.overall_status !== 'REJECTED'
+                    ? `/customer/${resolvedQrToken}?addTo=${encodeURIComponent(order.tracking_token)}`
+                    : `/customer/${resolvedQrToken}`
+                }
                 className="inline-flex items-center gap-1 px-2.5 h-9 rounded-lg border border-[#E6E2D8] bg-[#FAF9F6] text-xs font-medium text-slate-700 hover:bg-stone-100 transition-colors shrink-0"
               >
                 <ArrowLeft className="w-4 h-4" />
@@ -413,13 +418,32 @@ export default function CustomerTrackPage() {
           )}
 
           {resolvedQrToken ? (
-            <Link
-              to={`/customer/${resolvedQrToken}`}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-orange-700 text-white text-sm font-semibold hover:bg-orange-800 transition-colors"
-            >
-              <PlusCircle className="w-4 h-4" />
-              {lang === 'ta' ? 'மேலும் உணவுகள் ஆர்டர் செய்க' : 'Order More Dishes'}
-            </Link>
+            order.payment_status === 'Pending' && order.overall_status !== 'REJECTED' ? (
+              <div className="space-y-2">
+                <Link
+                  to={`/customer/${resolvedQrToken}?addTo=${encodeURIComponent(order.tracking_token)}`}
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-orange-700 text-white text-sm font-semibold hover:bg-orange-800 transition-colors"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  {lang === 'ta'
+                    ? 'இந்த பில்லில் மேலும் உணவுகள் சேர்க்கவும்'
+                    : 'Add More Dishes to This Bill'}
+                </Link>
+                <p className="text-[11px] text-center text-slate-500">
+                  {lang === 'ta'
+                    ? `நீங்கள் சேர்க்கும் புதிய உணவுகள் இதே பில் (${order.order_number}) உடன் இணைக்கப்படும்.`
+                    : `Any extra dishes you order will be added directly to bill ${order.order_number}.`}
+                </p>
+              </div>
+            ) : (
+              <Link
+                to={`/customer/${resolvedQrToken}`}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 transition-colors"
+              >
+                <PlusCircle className="w-4 h-4" />
+                {lang === 'ta' ? 'புதிய ஆர்டர் செய்க' : 'Start New Order'}
+              </Link>
+            )
           ) : null}
         </section>
 

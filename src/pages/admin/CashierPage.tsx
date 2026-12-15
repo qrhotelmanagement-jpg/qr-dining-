@@ -99,9 +99,11 @@ export default function CashierPage() {
   useEffect(() => {
     if (!socket) return;
     const sync = () => loadData(true);
+    socket.on('order:items-added', sync);
     socket.on('order:updated', sync);
     socket.on('payment:updated', sync);
     return () => {
+      socket.off('order:items-added', sync);
       socket.off('order:updated', sync);
       socket.off('payment:updated', sync);
     };

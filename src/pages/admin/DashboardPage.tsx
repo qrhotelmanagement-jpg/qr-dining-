@@ -167,7 +167,7 @@ export default function DashboardPage() {
     {
       to: '/admin/menu',
       title: 'Menu & Photos',
-      desc: 'Update dishes, stock & food images',
+      desc: 'Update dishes, availability & food images',
       icon: UtensilsCrossed,
       accent: 'bg-slate-900 text-white',
     },

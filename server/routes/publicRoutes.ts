@@ -3,7 +3,9 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { getSupabase } from '../config/supabase.ts';
 import {
+  addItemsToCustomerOrder,
   createCustomerOrder,
+  findOpenTableBill,
   findTableByIdentifier,
   formatTableUniqueId,
   hydrateOrderByTrackingToken,
@@ -117,7 +119,12 @@ router.get('/menu/:tableId', async (req, res) => {
       return;
     }
 
-    const { settings, categories, items } = await getActivePublicMenu();
+    const preferredTrack =
+      typeof req.query.track === 'string' ? req.query.track.trim() : undefined;
+    const [{ settings, categories, items }, activeOrder] = await Promise.all([
+      getActivePublicMenu(),
+      findOpenTableBill(Number(table.id), preferredTrack),
+    ]);
     const tableCode = formatTableUniqueId(Number(table.id), table.table_code);
 
     res.json({
@@ -131,6 +138,7 @@ router.get('/menu/:tableId', async (req, res) => {
       settings,
       categories,
       items,
+      activeOrder,
     });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load table menu.' });
@@ -156,10 +164,51 @@ const createOrderSchema = z
       .max(50),
     specialInstructions: z.string().max(400).optional(),
     clientRequestId: z.string().trim().min(8).max(80).optional(),
+    appendTrackingToken: z.string().trim().min(16).max(128).optional(),
   })
   .refine((d) => Boolean(d.tableId || d.qrToken), {
     message: 'Table ID is required.',
   });
+
+function handleOrderError(err: unknown, res: any) {
+  const message = err instanceof Error ? err.message : 'ORDER_ERROR';
+  if (message === 'TABLE_NOT_FOUND') {
+    res.status(404).json({ error: 'Invalid table QR code. Table not found.' });
+    return;
+  }
+  if (message === 'ORDER_NOT_FOUND') {
+    res.status(404).json({ error: 'Original order not found. Please start a new order.' });
+    return;
+  }
+  if (message === 'ORDER_ALREADY_PAID') {
+    res.status(409).json({
+      code: 'ORDER_ALREADY_PAID',
+      error: 'Your previous bill is already paid. Please place this as a new order.',
+    });
+    return;
+  }
+  if (message === 'ORDER_REJECTED') {
+    res.status(409).json({
+      code: 'ORDER_REJECTED',
+      error: 'Previous order was declined. Please place a new order.',
+    });
+    return;
+  }
+  if (message === 'ORDER_TABLE_MISMATCH') {
+    res.status(409).json({ error: 'This bill belongs to another table.' });
+    return;
+  }
+  if (message === 'TABLE_INACTIVE' || message === 'INVALID_OR_INACTIVE_QR') {
+    res.status(403).json({ error: 'This table QR code is currently deactivated.' });
+    return;
+  }
+  if (message.startsWith('ITEM_UNAVAILABLE:')) {
+    const dish = message.split(':')[1] || 'Item';
+    res.status(409).json({ error: `${dish} is currently unavailable. Please update your tray.` });
+    return;
+  }
+  res.status(400).json({ error: 'Could not place order.' });
+}
 
 router.post('/orders', orderLimiter, async (req, res) => {
   const parsed = createOrderSchema.safeParse(req.body);
@@ -169,28 +218,69 @@ router.post('/orders', orderLimiter, async (req, res) => {
   }
 
   try {
-    const { order, deduplicated } = await createCustomerOrder(parsed.data);
+    const { order, deduplicated, appended, addedItemsCount } = await createCustomerOrder(parsed.data);
     if (!deduplicated) {
-      broadcastOrderUpdate(order, 'order:new');
+      if (appended) {
+        broadcastOrderUpdate({ ...order, newlyAddedCount: addedItemsCount }, 'order:items-added');
+        broadcastOrderUpdate(order, 'order:updated');
+      } else {
+        broadcastOrderUpdate(order, 'order:new');
+      }
       broadcastTableUpdate(order.table_id);
     }
-    res.status(deduplicated ? 200 : 201).json({ order });
+    res.status(deduplicated || appended ? 200 : 201).json({ order, appended });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'ORDER_ERROR';
-    if (message === 'TABLE_NOT_FOUND') {
-      res.status(404).json({ error: 'Invalid table QR code. Table not found.' });
-      return;
+    handleOrderError(err, res);
+  }
+});
+
+const appendItemsSchema = z.object({
+  tableId: z.string().trim().min(1).max(128).optional(),
+  qrToken: z.string().trim().min(1).max(128).optional(),
+  items: z
+    .array(
+      z.object({
+        menuItemId: z.number().int().positive(),
+        quantity: z.number().int().min(1).max(50),
+        specialInstructions: z.string().max(200).optional(),
+      })
+    )
+    .min(1)
+    .max(50),
+  specialInstructions: z.string().max(400).optional(),
+  clientRequestId: z.string().trim().min(8).max(80).optional(),
+});
+
+router.post('/orders/:trackingToken/items', orderLimiter, async (req, res) => {
+  const trackingToken = req.params.trackingToken?.trim();
+  if (!trackingToken || trackingToken.length < 16) {
+    res.status(404).json({ error: 'Order tracking link is invalid.' });
+    return;
+  }
+
+  const parsed = appendItemsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid dish details. Please check your tray and try again.' });
+    return;
+  }
+
+  try {
+    const { order, deduplicated, addedItemsCount } = await addItemsToCustomerOrder({
+      trackingToken,
+      tableId: parsed.data.tableId,
+      qrToken: parsed.data.qrToken,
+      items: parsed.data.items,
+      specialInstructions: parsed.data.specialInstructions,
+      clientRequestId: parsed.data.clientRequestId,
+    });
+    if (!deduplicated) {
+      broadcastOrderUpdate({ ...order, newlyAddedCount: addedItemsCount }, 'order:items-added');
+      broadcastOrderUpdate(order, 'order:updated');
+      broadcastTableUpdate(order.table_id);
     }
-    if (message === 'TABLE_INACTIVE' || message === 'INVALID_OR_INACTIVE_QR') {
-      res.status(403).json({ error: 'This table QR code is currently deactivated.' });
-      return;
-    }
-    if (message.startsWith('ITEM_UNAVAILABLE:')) {
-      const dish = message.split(':')[1] || 'Item';
-      res.status(409).json({ error: `${dish} is currently unavailable. Please update your tray.` });
-      return;
-    }
-    res.status(400).json({ error: 'Could not place order.' });
+    res.status(200).json({ order, appended: true });
+  } catch (err) {
+    handleOrderError(err, res);
   }
 });
 
