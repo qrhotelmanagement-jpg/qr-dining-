@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import type { ReportsData, RestaurantSettings, SalesAiInsights } from '../../types';
 import { apiFetch, formatINR } from '../../utils/api';
+import { downloadAiSummaryFancyPdf } from '../../utils/aiSummaryPdf';
 
 ChartJS.register(
   CategoryScale,
@@ -246,8 +247,29 @@ export default function ReportsPage() {
     URL.revokeObjectURL(url);
   };
 
+  const activeRangeMeta = RANGE_OPTIONS.find((o) => o.id === range) || RANGE_OPTIONS[1];
+  const periodLabel = fromDate
+    ? `${fromDate} – ${toDate || 'Today'}`
+    : activeRangeMeta.subtitle;
+
+  const exportAiSummaryPdf = () => {
+    if (!data || !aiInsights) return;
+    downloadAiSummaryFancyPdf({
+      restaurantName,
+      periodLabel,
+      range,
+      questionAsked: aiQuestion,
+      report: data,
+      insights: aiInsights,
+    });
+  };
+
   const exportPdf = () => {
     if (!data) return;
+    if (aiInsights) {
+      exportAiSummaryPdf();
+      return;
+    }
     const slug = restaurantName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'restaurant';
     const doc = new jsPDF({ unit: 'mm', format: 'a4' });
     let y = 20;
@@ -291,48 +313,8 @@ export default function ReportsPage() {
       y += 6;
     }
 
-    if (aiInsights) {
-      y += 6;
-      ensureSpace(18);
-      doc.setFontSize(12);
-      doc.text('AI Sales Review & Forecast', 20, y);
-      y += 7;
-      doc.setFontSize(10);
-      const reviewLines = doc.splitTextToSize(aiInsights.executiveReview, 170) as string[];
-      for (const rl of reviewLines) {
-        ensureSpace();
-        doc.text(rl, 20, y);
-        y += 5.5;
-      }
-      y += 3;
-      ensureSpace(14);
-      doc.text(
-        `${aiInsights.salesPrediction.horizonLabel}: Rs.${aiInsights.salesPrediction.projectedRevenueMin.toFixed(
-          0
-        )} - Rs.${aiInsights.salesPrediction.projectedRevenueMax.toFixed(0)} (${
-          aiInsights.salesPrediction.projectedOrders
-        } orders, ${aiInsights.salesPrediction.confidenceLevel} confidence)`,
-        20,
-        y
-      );
-      y += 7;
-      for (const step of aiInsights.nextSteps) {
-        const wrapped = doc.splitTextToSize(`• ${step}`, 170) as string[];
-        for (const wl of wrapped) {
-          ensureSpace();
-          doc.text(wl, 20, y);
-          y += 5.5;
-        }
-      }
-    }
-
     doc.save(`${slug}-sales-report-${range}.pdf`);
   };
-
-  const activeRangeMeta = RANGE_OPTIONS.find((o) => o.id === range) || RANGE_OPTIONS[1];
-  const periodLabel = fromDate
-    ? `${fromDate} – ${toDate || 'Today'}`
-    : activeRangeMeta.subtitle;
 
   const lineChartOptions: ChartOptions<'line'> = {
     responsive: true,
@@ -1135,29 +1117,42 @@ export default function ReportsPage() {
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => runAiInsights()}
-                disabled={aiLoading}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-orange-600 text-white text-xs font-semibold hover:bg-orange-700 disabled:opacity-60 transition shrink-0"
-              >
-                {aiLoading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Analyzing Sales...
-                  </>
-                ) : aiInsights ? (
-                  <>
-                    <RefreshCw className="w-4 h-4" />
-                    Regenerate Analysis
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-4 h-4" />
-                    Review Sales & Predict
-                  </>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {aiInsights && (
+                  <button
+                    type="button"
+                    onClick={exportAiSummaryPdf}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-950 text-white text-xs font-semibold hover:bg-slate-800 transition shrink-0"
+                  >
+                    <Download className="w-4 h-4" />
+                    Download AI PDF
+                  </button>
                 )}
-              </button>
+
+                <button
+                  type="button"
+                  onClick={() => runAiInsights()}
+                  disabled={aiLoading}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-orange-600 text-white text-xs font-semibold hover:bg-orange-700 disabled:opacity-60 transition shrink-0"
+                >
+                  {aiLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Analyzing Sales...
+                    </>
+                  ) : aiInsights ? (
+                    <>
+                      <RefreshCw className="w-4 h-4" />
+                      Regenerate Analysis
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4" />
+                      Review Sales & Predict
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2.5">
