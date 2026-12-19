@@ -35,6 +35,7 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
   const [isRecommended, setIsRecommended] = useState(false);
 
   const [uploading, setUploading] = useState(false);
+  const [seedingChennai, setSeedingChennai] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [deletingItemId, setDeletingItemId] = useState<number | null>(null);
 
@@ -221,6 +222,31 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
     }
   };
 
+  const addChennaiPack = async () => {
+    if (seedingChennai) return;
+    setSeedingChennai(true);
+    try {
+      const res = await apiFetch<{ addedCount: number; totalCount: number }>(
+        '/api/admin/menu/chennai-pack',
+        { method: 'POST' }
+      );
+      showToast(
+        res.addedCount > 0
+          ? `Added ${res.addedCount} Chennai style dishes with photos.`
+          : 'All 12 Chennai style dishes are already on your menu.',
+        'success'
+      );
+      loadAll();
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to add Chennai style dishes.',
+        'error'
+      );
+    } finally {
+      setSeedingChennai(false);
+    }
+  };
+
   if (loading) {
     return <div className="p-8 text-center text-sm text-slate-500">Loading catalog...</div>;
   }
@@ -382,22 +408,33 @@ export default function CategoriesMenuPage({ mode }: { mode: 'categories' | 'men
             Manage bilingual dishes, INR prices, preparation durations, and real-time kitchen availability.
           </p>
         </div>
-        <div className="inline-flex items-center gap-1 bg-white border border-slate-200 p-1 rounded-xl self-start">
-          <span className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white">
-            Dishes ({items.length})
-          </span>
-          <Link
-            to="/admin/categories"
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900"
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          <button
+            type="button"
+            disabled={seedingChennai}
+            onClick={addChennaiPack}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-orange-300 bg-orange-50 text-orange-800 text-xs font-semibold hover:bg-orange-100 disabled:opacity-60"
           >
-            Categories ({categories.length})
-          </Link>
-          <Link
-            to="/admin/stock"
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900"
-          >
-            Availability
-          </Link>
+            <Plus className="w-3.5 h-3.5" />
+            {seedingChennai ? 'Adding Chennai Dishes...' : 'Add 12 Chennai Dishes'}
+          </button>
+          <div className="inline-flex items-center gap-1 bg-white border border-slate-200 p-1 rounded-xl">
+            <span className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white">
+              Dishes ({items.length})
+            </span>
+            <Link
+              to="/admin/categories"
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900"
+            >
+              Categories ({categories.length})
+            </Link>
+            <Link
+              to="/admin/stock"
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900"
+            >
+              Availability
+            </Link>
+          </div>
         </div>
       </div>
 

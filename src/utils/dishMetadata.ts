@@ -17,7 +17,8 @@ export interface DishDietaryInfo {
 const NON_VEG_PATTERN =
   /(chicken|mutton|lamb|goat|beef|pork|fish|prawn|shrimp|crab|lobster|squid|seafood|keema|egg|omelette|biryani.*egg|kozhi|kari|meen|iraal|muttai|கோழி|மட்டன்|இறால்|மீன்|முட்டை|நண்டு)/i;
 
-const VEG_OVERRIDE_PATTERN = /\b(veg|vegetarian|paneer|mushroom|gobi|aloo|dal|chana|idli|dosa|uttapam|pongal|vada|poori|cooler|coffee|tea|lime|jamun)\b/i;
+const VEG_OVERRIDE_PATTERN =
+  /\b(veg|vegetarian|paneer|mushroom|gobi|aloo|dal|chana|idli|dosa|uttapam|pongal|vada|poori|cooler|coffee|tea|lime|jamun|jigarthanda|rose milk)\b/i;
 
 const SPICY_PATTERN =
   /(65|chilli|chili|pepper|chukka|sukka|varuval|chettinad|masala|roast|spicy|milagai|podi|kara|tandoori|tikka|kadai|vindaloo|மிளகு|காரம்|வறுவல்|மசாலா|மிளகாய்|செட்டிநாடு)/i;
@@ -27,19 +28,25 @@ const ALLERGEN_RULES: { id: string; en: string; ta: string; pattern: RegExp }[] 
     id: 'dairy',
     en: 'Dairy',
     ta: 'பால் / நெய்',
-    pattern: /(ghee|butter|paneer|curd|raita|yogurt|milk|cream|cheese|malai|lassi|coffee|jamun|நெய்|பால்|பன்னீர்|தயிர்)/i,
+    pattern: /(ghee|butter|paneer|curd|raita|yogurt|milk|cream|cheese|malai|lassi|coffee|jamun|jigarthanda|rabri|basundi|நெய்|பால்|பன்னீர்|தயிர்)/i,
   },
   {
     id: 'nuts',
     en: 'Nuts',
     ta: 'முந்திரி / பருப்பு',
-    pattern: /(cashew|almond|pistachio|peanut|walnut|korma|kurma|முந்திரி|பாதாம்)/i,
+    pattern: /(cashew|almond|pistachio|peanut|walnut|korma|kurma|jigarthanda|முந்திரி|பாதாம்)/i,
   },
   {
     id: 'shellfish',
     en: 'Shellfish',
     ta: 'கடல் உணவு',
     pattern: /(prawn|shrimp|crab|lobster|squid|இறால்|நண்டு)/i,
+  },
+  {
+    id: 'fish',
+    en: 'Fish',
+    ta: 'மீன்',
+    pattern: /(fish|nethili|vanjaram|seer|meen|மீன்|நெத்திலி)/i,
   },
   {
     id: 'gluten',
@@ -51,7 +58,7 @@ const ALLERGEN_RULES: { id: string; en: string; ta: string; pattern: RegExp }[] 
     id: 'egg',
     en: 'Egg',
     ta: 'முட்டை',
-    pattern: /(egg|boiled egg|omelette|dum biriyani|dum biryani|முட்டை)/i,
+    pattern: /(egg|boiled egg|omelette|kothu|dum biriyani|dum biryani|முட்டை)/i,
   },
 ];
 

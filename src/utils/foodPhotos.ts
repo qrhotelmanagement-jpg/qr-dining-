@@ -1,3 +1,9 @@
+import chennaiFilterCoffee from '../assets/images/chennai_filter_coffee_1797676308643.jpg';
+import chennaiFishFry from '../assets/images/chennai_fish_fry_1797676307879.jpg';
+import chennaiIdliVada from '../assets/images/chennai_idli_vada_1797676307125.jpg';
+import chennaiJigarthanda from '../assets/images/chennai_jigarthanda_1797676308886.jpg';
+import chennaiKothuParotta from '../assets/images/chennai_kothu_parotta_1797676307277.jpg';
+import chennaiVenPongal from '../assets/images/chennai_ven_pongal_1797676307383.jpg';
 import dishChicken65 from '../assets/images/dish_chicken_65_1796382333526.jpg';
 import dishChickenBiriyani from '../assets/images/dish_chicken_biriyani_1796382333457.jpg';
 import dishGheeDosa from '../assets/images/dish_ghee_dosa_1796382335407.jpg';
@@ -20,23 +26,47 @@ export interface FoodPhotoPreset {
 }
 
 export const FOOD_PHOTO_PRESETS: FoodPhotoPreset[] = [
+  { id: 'idli_vada', label: 'Idli & Medu Vada', url: chennaiIdliVada },
+  { id: 'ghee_dosa', label: 'Chennai Ghee Dosa', url: dishGheeDosa },
+  { id: 'ven_pongal', label: 'Ven Pongal', url: chennaiVenPongal },
+  { id: 'kothu_parotta', label: 'Kothu Parotta', url: chennaiKothuParotta },
+  { id: 'parotta_curry', label: 'Parotta & Salna', url: foodParottaCurry },
+  { id: 'chicken_65', label: 'Madras Chicken 65', url: dishChicken65 },
+  { id: 'mutton_sukka', label: 'Chettinad Mutton Sukka', url: dishMuttonSukka },
+  { id: 'fish_fry', label: 'Marina Fish Fry', url: chennaiFishFry },
+  { id: 'paneer', label: 'Paneer Pepper Roast', url: foodPaneerStarter },
+  { id: 'tandoori', label: 'Tandoori / Kebab', url: foodTandooriKebab },
   { id: 'chicken_biryani', label: 'Chicken Biryani', url: dishChickenBiriyani },
   { id: 'mutton_biryani', label: 'Mutton Biryani', url: foodMuttonBiryani },
   { id: 'prawn_biryani', label: 'Prawn Biryani', url: foodPrawnBiryani },
-  { id: 'chicken_65', label: 'Chicken 65', url: dishChicken65 },
-  { id: 'tandoori', label: 'Tandoori / Kebab', url: foodTandooriKebab },
-  { id: 'paneer', label: 'Paneer / Veg Fry', url: foodPaneerStarter },
-  { id: 'mutton_sukka', label: 'Mutton Chukka / Roast', url: dishMuttonSukka },
-  { id: 'parotta_curry', label: 'Parotta & Curry', url: foodParottaCurry },
-  { id: 'ghee_dosa', label: 'Dosa / Tiffin', url: dishGheeDosa },
-  { id: 'cooler', label: 'Cooler / Coffee', url: dishLimeCooler },
+  { id: 'filter_coffee', label: 'Madras Filter Coffee', url: chennaiFilterCoffee },
+  { id: 'jigarthanda', label: 'Jigarthanda / Rose Milk', url: chennaiJigarthanda },
+  { id: 'cooler', label: 'Lime Mint Cooler', url: dishLimeCooler },
   { id: 'dessert', label: 'Gulab Jamun / Sweet', url: foodGulabDessert },
 ];
 
 export function matchFoodPhoto(dishName?: string, categoryName?: string): string {
   const text = `${dishName || ''} ${categoryName || ''}`.toLowerCase();
 
-  if (/(prawn|shrimp|fish|crab|seafood|lobster|squid|இறால்|மீன்)/.test(text)) {
+  if (/(jigarthanda|rose milk|falooda|ஜிகர்தண்டா|ரோஸ் மில்க்)/.test(text)) {
+    return chennaiJigarthanda;
+  }
+  if (/(filter coffee|degree coffee|kaapi|coffee|காபி)/.test(text)) {
+    return chennaiFilterCoffee;
+  }
+  if (/(kothu|கொத்து)/.test(text)) {
+    return chennaiKothuParotta;
+  }
+  if (/(idli|medu vada|vada|இட்லி|வடை)/.test(text)) {
+    return chennaiIdliVada;
+  }
+  if (/(pongal|பொங்கல்)/.test(text)) {
+    return chennaiVenPongal;
+  }
+  if (/(fish|nethili|vanjaram|seer|meen|மீன்)/.test(text)) {
+    return chennaiFishFry;
+  }
+  if (/(prawn|shrimp|crab|lobster|squid|இறால்|நண்டு)/.test(text)) {
     return foodPrawnBiryani;
   }
   if (/(mutton|lamb|goat|keema|மட்டன்)/.test(text) && /(biryani|biriyani|pulao|rice|பிரியாணி)/.test(text)) {
@@ -57,16 +87,16 @@ export function matchFoodPhoto(dishName?: string, categoryName?: string): string
   if (/(65|chilli|pepper|lollipop|wings|nugget|starter|manchurian|fry|வறுவல்)/.test(text)) {
     return dishChicken65;
   }
-  if (/(dosa|dosai|idli|uttapam|vada|pongal|poori|appam|tiffin|தோசை|இட்லி)/.test(text)) {
+  if (/(dosa|dosai|uttapam|poori|appam|tiffin|தோசை)/.test(text)) {
     return dishGheeDosa;
   }
-  if (/(parotta|paratha|naan|roti|chapati|curry|gravy|masala|korma|kulambu|salna|குழம்பு)/.test(text)) {
+  if (/(parotta|paratha|naan|roti|chapati|curry|gravy|masala|korma|kulambu|salna|குழம்பு|பரோட்டா)/.test(text)) {
     return foodParottaCurry;
   }
-  if (/(gulab|jamun|halwa|payasam|kheer|sweet|dessert|falooda|ice cream|brownie|cake|இனிப்பு)/.test(text)) {
+  if (/(gulab|jamun|halwa|payasam|kheer|sweet|dessert|ice cream|brownie|cake|இனிப்பு)/.test(text)) {
     return foodGulabDessert;
   }
-  if (/(juice|lime|lemon|mint|mojito|soda|lassi|milkshake|coffee|tea|chai|cooler|drink|பானம்|காபி)/.test(text)) {
+  if (/(juice|lime|lemon|mint|mojito|soda|lassi|milkshake|tea|chai|cooler|drink|பானம்)/.test(text)) {
     return dishLimeCooler;
   }
   if (/(chicken|egg|சிக்கன்)/.test(text)) {

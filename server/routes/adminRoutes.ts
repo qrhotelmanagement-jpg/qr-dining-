@@ -5,7 +5,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { ensureUploadsDir, getSupabase } from '../config/supabase.ts';
+import { ensureUploadsDir, getSupabase, seedChennaiSpecials } from '../config/supabase.ts';
 import { requireAdmin, type AuthenticatedRequest } from '../middleware/auth.ts';
 import {
   computeTableStatusFromData,
@@ -756,6 +756,17 @@ router.post('/menu', async (req, res) => {
     res.status(201).json({ id: Number(inserted.id) });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create menu item.' });
+  }
+});
+
+router.post('/menu/chennai-pack', async (_req, res) => {
+  try {
+    const result = await seedChennaiSpecials();
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to add Chennai style dishes.',
+    });
   }
 });
 
